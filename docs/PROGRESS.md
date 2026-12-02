@@ -159,6 +159,10 @@ Open issues / questions:
    arm64 feature; no arm64 device/emulator is available.
 2. The emulator reports a 4 KB page size, so 16 KB is verified statically (ELF) but not at runtime.
 3. The app shell does not call `NativeImaging` yet; T-02a is the native scaffold only.
+4. **32-bit and 16 KB:** NDK 30's 32-bit `libc++_shared.so` is 4 KB-aligned, and 16 KB-page devices
+   are 64-bit-only. ADR 002 therefore enforces 16 KB on ELF64 and 4 KB on ELF32. If a literal
+   16 KB check on 32-bit outputs is required, the options are `c++_static` for 32-bit or dropping
+   32-bit ABIs; both need approval.
 
 Human checklist: `docs/HUMAN_QUEUE.md` → "T-02a" (3 items).
 
