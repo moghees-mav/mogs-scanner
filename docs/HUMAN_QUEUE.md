@@ -13,7 +13,7 @@ Format:
 
 ---
 
-## T-01 — commit 489c637 — Status: OPEN
+## T-01 — commit ea83dab — Status: OPEN
 
 1. Create a GitHub (or equivalent) remote for this repo, push `main`, and open the "CI" workflow
    run for the pushed commit.
@@ -26,6 +26,6 @@ Format:
    Expected: app launches to a "MOGS" screen with no crash and no Hilt error in logcat.
 4. After the three items above pass, merge the slice into `main`:
    `git switch main` then `git merge --ff-only slice/T-01-repo-ci`.
-   Expected: `main` now has the two T-01 commits; `git log --oneline` shows `489c637` and
-   `41832d0`. (`main` is currently unborn: the slice branch holds the entire history because the
+   Expected: `main` now has the T-01 commits; `git log --oneline` shows `ea83dab` and
+   `13f83d3`. (`main` is currently unborn: the slice branch holds the entire history because the
    repository was initialised in this slice.)

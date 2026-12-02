@@ -10,7 +10,7 @@ queued in `docs/HUMAN_QUEUE.md`), `BLOCKED`.
 
 # M0 — Spike and infrastructure
 
-## T-01 Repo + CI  (branch: `slice/T-01-repo-ci`, commit: 489c637)
+## T-01 Repo + CI  (branch: `slice/T-01-repo-ci`, commit: ea83dab)
 
 Status: **DONE-PENDING-HUMAN**
 
@@ -84,17 +84,17 @@ Human checklist: `docs/HUMAN_QUEUE.md` → "T-01" (3 items).
 
 ### T-01 follow-ups (pre-T-02, requested by the human)
 
-- **Lifecycle upgraded to 2.11.1** (commit `29672ed`). The 2.6.1 lint jar could not be loaded by
+- **Lifecycle upgraded to 2.11.1** (commit `a433dd7`). The 2.6.1 lint jar could not be loaded by
   AGP 9.5.3; after the bump, `lint-results-debug.txt` contains no `ObsoleteLintCustomCheck` and no
   "invalid APIs" note, and `build test` is green (2m 57s).
-- **Template lint warnings fixed at the cause** (commit `6762978`): removed the redundant
+- **Template lint warnings fixed at the cause** (commit `9692470`): removed the redundant
   `android:label` from `MainActivity` (`RedundantLabel`) and deleted `res/values/colors.xml`,
   whose seven colours had no remaining reference (`UnusedResources`). Lint is now
   **0 errors, 6 warnings**; all six are `GradleDependency`/`NewerVersionAvailable` advisories
   (compose-bom 2026.12.00, core-ktx 1.19.1, activity-compose 1.13.0, junit 1.3.0, espresso 3.7.0,
   Kotlin/Compose plugin 2.5.0). Fixing those means a dependency upgrade, which needs approval;
   proposed as one reviewed "version alignment" commit.
-- **`APP_NAME.txt` untracked** (commit `8478a7e`): it is a local scratch note, now in `.gitignore`.
+- **`APP_NAME.txt` untracked** (commit `3b3a923`): it is a local scratch note, now in `.gitignore`.
   `git ls-files` contains no `local.properties`, no `APP_NAME.txt`, and no keystore/`.jks`/`.p12`.
 - **ADR 001** records why detekt is pinned to an alpha release.
 
