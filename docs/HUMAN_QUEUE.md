@@ -13,7 +13,7 @@ Format:
 
 ---
 
-## T-01 — commit pending — Status: OPEN
+## T-01 — commit 489c637 — Status: OPEN
 
 1. Create a GitHub (or equivalent) remote for this repo, push `main`, and open the "CI" workflow
    run for the pushed commit.

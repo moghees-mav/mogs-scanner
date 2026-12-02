@@ -10,7 +10,7 @@ queued in `docs/HUMAN_QUEUE.md`), `BLOCKED`.
 
 # M0 — Spike and infrastructure
 
-## T-01 Repo + CI  (branch: `slice/T-01-repo-ci`, commit: pending)
+## T-01 Repo + CI  (branch: `slice/T-01-repo-ci`, commit: 489c637)
 
 Status: **DONE-PENDING-HUMAN**
 
