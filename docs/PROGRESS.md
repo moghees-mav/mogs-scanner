@@ -118,7 +118,8 @@ Changed:
 - `core/imaging/src/main/cpp/tests/mat_leak_test.cpp` — native leak test for `MatHolder`.
 - `core/imaging/src/main/java/.../NativeImaging.kt` — Kotlin JNI wrapper.
 - `core/imaging/src/androidTest/java/.../NativeImagingTest.kt` — 2 instrumented tests.
-- `tools/check_16kb_alignment.py` — ELF parser checking every `PT_LOAD` alignment.
+- `tools/check_16kb_alignment.py` — ELF parser checking `PT_LOAD` alignment (16 KB for ELF64,
+  4 KB for ELF32).
 - `.github/workflows/ci.yml` — installs the pinned NDK/CMake and runs the alignment check.
 - `gradle/libs.versions.toml` — `androidx.test:runner` 1.7.0, required by the instrumented test.
 - `docs/ENVIRONMENT.md` — new repo path and native toolchain facts.
@@ -136,7 +137,10 @@ AC results:
 - ASan/HWASan test targets build: **PASS** — `mogs_mat_leak_test_asan` for arm64-v8a and x86_64,
   `mogs_mat_leak_test_hwasan` for arm64-v8a.
 - 16 KB alignment check: **PASS** — 8/8 packaged debug `.so` files have `PT_LOAD` align `0x4000`;
-  the script exits non-zero on any misalignment. Wired into CI.
+  the script exits non-zero on any 64-bit misalignment. Wired into CI.
+- Alignment scope follow-up (`e16d9f1`): the check enforces 16 KB on ELF64 and 4 KB on ELF32,
+  because 16 KB-page devices are 64-bit-only and NDK 30's 32-bit `libc++_shared.so` is 4 KB-aligned.
+  The 8/8 debug result is unchanged.
 - No OpenCV and no unnecessary dependencies: **PASS** — no OpenCV artifact; the only new dependency
   is `androidx.test:runner` 1.7.0 for the instrumented test.
 

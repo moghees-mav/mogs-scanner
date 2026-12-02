@@ -15,10 +15,10 @@ Format:
 
 ## T-02a — commit 3f83c2f — Status: OPEN
 
-1. **CI**: open the workflow run for the pushed `slice/T-02a-native-scaffold` branch.
+1. **CI**: push `slice/T-02a-native-scaffold` and open the workflow run for it.
    Expected: `build and unit tests` is green, including the new `Install NDK and CMake` step, and
-   `Check 16 KB alignment` prints `8/8 libraries pass 16 KB alignment` (or more if release output
-   has additional `.so` files).
+   `Check 16 KB alignment` prints `8/8 libraries pass page-size alignment` (or more if release
+   output has additional `.so` files).
 2. **HWASan (arm64 only)**: on an arm64 device/emulator, push the arm64
    `mogs_mat_leak_test_hwasan` from `core/imaging/build/intermediates/cxx/Debug/*/obj/arm64-v8a/`,
    plus `libc++_shared.so` and `libclang_rt.hwasan-aarch64-android.so`, to `/data/local/tmp/mogs-hwasan`;
