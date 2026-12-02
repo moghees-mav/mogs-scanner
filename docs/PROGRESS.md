@@ -102,3 +102,58 @@ Human checklist: none open; T-01 items cleared.
 - App launch on emulator: **PASS** — verified by the human.
 - `docs/HUMAN_QUEUE.md` T-01 items cleared.
 
+## T-02a Native scaffold  (branch: `slice/T-02a-native-scaffold`, commit: 3f83c2f)
+
+Status: **DONE-PENDING-HUMAN**
+
+Changed:
+- `docs/adr/002-native-abi-build-staging.md` — ABI policy (dev: arm64-v8a + x86_64; release: all
+  four), short Windows CMake staging, 16 KB and sanitizer decisions.
+- `core/imaging/build.gradle.kts` — NDK 30.0.16248370, CMake 4.1.2, C++17, debug/release ABI
+  filters, `buildStagingDirectory = C:/b/mogs` on Windows, instrumented-test runner.
+- `core/imaging/src/main/cpp/CMakeLists.txt` — `libmogs_imaging`, 16 KB max-page-size link flag,
+  optional ASan/HWASan leak-test executables.
+- `core/imaging/src/main/cpp/{mogs_jni.cpp,mat_holder.cpp,mogs/mat_holder.h}` — JNI smoke surface
+  and the RAII stand-in buffer holder.
+- `core/imaging/src/main/cpp/tests/mat_leak_test.cpp` — native leak test for `MatHolder`.
+- `core/imaging/src/main/java/.../NativeImaging.kt` — Kotlin JNI wrapper.
+- `core/imaging/src/androidTest/java/.../NativeImagingTest.kt` — 2 instrumented tests.
+- `tools/check_16kb_alignment.py` — ELF parser checking every `PT_LOAD` alignment.
+- `.github/workflows/ci.yml` — installs the pinned NDK/CMake and runs the alignment check.
+- `gradle/libs.versions.toml` — `androidx.test:runner` 1.7.0, required by the instrumented test.
+- `docs/ENVIRONMENT.md` — new repo path and native toolchain facts.
+
+AC results:
+- Dev builds restricted to `arm64-v8a` + `x86_64`; release lists all four: **PASS** — debug output
+  contains exactly one `libmogs_imaging.so` per dev ABI; release filters are `armeabi-v7a`,
+  `arm64-v8a`, `x86`, `x86_64` (ADR 002).
+- CMake/NDK build in `:core:imaging`: **PASS** — `configureCMakeDebug` + `buildCMakeDebug` for both
+  dev ABIs; outputs in `C:/b/mogs/Debug/...`.
+- JNI smoke function with Kotlin wrapper and a test that calls it: **PASS** — 2/2 instrumented tests
+  pass on `emulator-5554` (API 36, x86_64): `nativeAddReturnsSum`, `smokeBufferIsReleasedBeforeReturning`.
+- RAII `MatHolder` leak test with a stand-in buffer: **PASS** — `mogs_mat_leak_test_asan` prints
+  `mogs_mat_leak_test: PASS` on the emulator under ASan.
+- ASan/HWASan test targets build: **PASS** — `mogs_mat_leak_test_asan` for arm64-v8a and x86_64,
+  `mogs_mat_leak_test_hwasan` for arm64-v8a.
+- 16 KB alignment check: **PASS** — 8/8 packaged debug `.so` files have `PT_LOAD` align `0x4000`;
+  the script exits non-zero on any misalignment. Wired into CI.
+- No OpenCV and no unnecessary dependencies: **PASS** — no OpenCV artifact; the only new dependency
+  is `androidx.test:runner` 1.7.0 for the instrumented test.
+
+Gates: assembleDebug OK | lint OK (0 errors, 6 pre-existing version warnings) |
+test OK (1 JVM test, 0 failures) | instrumented tests OK (2 tests, 0 failures) |
+native ASan leak test OK | 16 KB check OK (8/8)
+
+Stubs added: `MatHolder` owns a plain heap buffer as a stand-in for OpenCV's `Mat`; T-02b replaces
+it with the real `cv::Mat` holder. No OpenCV code or dependency is present.
+
+Decisions/ADRs: ADR 002 (native ABI policy, `C:/b/mogs` staging, 16 KB and sanitizer targets).
+
+Open issues / questions:
+1. HWASan target builds but was not executed: the attached emulator is x86_64 and HWASan is an
+   arm64 feature; no arm64 device/emulator is available.
+2. The emulator reports a 4 KB page size, so 16 KB is verified statically (ELF) but not at runtime.
+3. The app shell does not call `NativeImaging` yet; T-02a is the native scaffold only.
+
+Human checklist: `docs/HUMAN_QUEUE.md` → "T-02a" (3 items).
+
