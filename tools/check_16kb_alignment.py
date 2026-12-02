@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Check that every ELF shared library has 16 KB-aligned PT_LOAD segments.
+"""Check ELF shared libraries for page-size alignment.
 
-Android 15+ devices may use 16 KB pages. Every shipped .so must have LOAD segments aligned to
-16 KB (0x4000); the NDK linker flag -Wl,-z,max-page-size=16384 enforces this, and this script
-verifies the actual output. Parses ELF directly so it works on Windows and Linux without
-readelf.
+Android 15+ 64-bit devices may use 16 KB pages, so every 64-bit .so must have LOAD segments
+aligned to 16 KB (0x4000); the NDK linker flag -Wl,-z,max-page-size=16384 enforces this, and
+this script verifies the actual output. 32-bit ABIs are checked at 4 KB (0x1000) because 16 KB
+devices are 64-bit-only and the NDK's 32-bit libc++_shared.so is 4 KB-aligned. Parses ELF
+directly so it works on Windows and Linux without readelf.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ class ElfError(ValueError):
     pass
 
 
-def load_alignments(path: Path) -> list[int]:
+def load_alignments(path: Path) -> tuple[int, list[int]]:
     data = path.read_bytes()
     if len(data) < 52 or data[:4] != b"\x7fELF":
         raise ElfError("not an ELF file")
@@ -67,7 +68,7 @@ def load_alignments(path: Path) -> list[int]:
 
     if not alignments:
         raise ElfError("no PT_LOAD segments")
-    return alignments
+    return elf_class, alignments
 
 
 def is_power_of_two(value: int) -> bool:
@@ -105,7 +106,13 @@ def main() -> int:
         "--min-align",
         type=lambda value: int(value, 0),
         default=16384,
-        help="minimum LOAD alignment in bytes (default: 16384)",
+        help="minimum LOAD alignment for 64-bit ELF files in bytes (default: 16384)",
+    )
+    parser.add_argument(
+        "--min-align-32",
+        type=lambda value: int(value, 0),
+        default=4096,
+        help="minimum LOAD alignment for 32-bit ELF files in bytes (default: 4096)",
     )
     args = parser.parse_args()
 
@@ -123,22 +130,25 @@ def main() -> int:
     failures = 0
     for library in libraries:
         try:
-            alignments = load_alignments(library)
+            elf_class, alignments = load_alignments(library)
         except (ElfError, OSError) as error:
             print(f"FAIL {library}: {error}")
             failures += 1
             continue
 
-        bad = [align for align in alignments if align < args.min_align or not is_power_of_two(align)]
+        is_64_bit = elf_class == 2
+        required = args.min_align if is_64_bit else args.min_align_32
+        width = "ELF64" if is_64_bit else "ELF32"
+        bad = [align for align in alignments if align < required or not is_power_of_two(align)]
         if bad:
             rendered = ", ".join(hex(align) for align in bad)
-            print(f"FAIL {library}: LOAD alignment {rendered} < {hex(args.min_align)}")
+            print(f"FAIL {library}: {width} LOAD alignment {rendered} < {hex(required)}")
             failures += 1
         else:
             rendered = ", ".join(hex(align) for align in alignments)
-            print(f"PASS {library}: LOAD alignment {rendered}")
+            print(f"PASS {library}: {width} LOAD alignment {rendered} (minimum {hex(required)})")
 
-    print(f"{len(libraries) - failures}/{len(libraries)} libraries pass 16 KB alignment")
+    print(f"{len(libraries) - failures}/{len(libraries)} libraries pass page-size alignment")
     return 1 if failures else 0
 
 

@@ -47,7 +47,10 @@ or cleaned by `git clean`, and a short root is what actually solves `MAX_PATH`.
 - C++17, `c++_shared`.
 - `-Wl,-z,max-page-size=16384` is set on the shared library for every ABI, so the 16 KB requirement
   does not depend on the linker's default. A Python ELF check walks the packaged `.so` files and
-  fails CI if any `PT_LOAD` segment has `p_align < 16384`.
+  fails CI if any 64-bit `PT_LOAD` segment has `p_align < 16384`.
+- The check requires only 4 KB from 32-bit ELF files. 16 KB-page Android devices are 64-bit-only,
+  and NDK 30's own 32-bit `libc++_shared.so` is 4 KB-aligned; requiring 16 KB of a 32-bit runtime
+  would fail a valid release. The app's own 32-bit libraries still receive the 16 KB link flag.
 
 ### Sanitizer targets
 
