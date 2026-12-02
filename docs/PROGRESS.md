@@ -125,9 +125,9 @@ Changed:
 - `docs/ENVIRONMENT.md` — new repo path and native toolchain facts.
 
 AC results:
-- Dev builds restricted to `arm64-v8a` + `x86_64`; release lists all four: **PASS** — debug output
-  contains exactly one `libmogs_imaging.so` per dev ABI; release filters are `armeabi-v7a`,
-  `arm64-v8a`, `x86`, `x86_64` (ADR 002).
+- Dev builds restricted to `arm64-v8a` + `x86_64`; release builds all four: **PASS** — debug output
+  contains exactly one `libmogs_imaging.so` per dev ABI; `:core:imaging:assembleRelease` built
+  `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, and 8/8 release `.so` files pass alignment (ADR 002).
 - CMake/NDK build in `:core:imaging`: **PASS** — `configureCMakeDebug` + `buildCMakeDebug` for both
   dev ABIs; outputs in `C:/b/mogs/Debug/...`.
 - JNI smoke function with Kotlin wrapper and a test that calls it: **PASS** — 2/2 instrumented tests
@@ -144,9 +144,10 @@ AC results:
 - No OpenCV and no unnecessary dependencies: **PASS** — no OpenCV artifact; the only new dependency
   is `androidx.test:runner` 1.7.0 for the instrumented test.
 
-Gates: assembleDebug OK | lint OK (0 errors, 6 pre-existing version warnings) |
-test OK (1 JVM test, 0 failures) | instrumented tests OK (2 tests, 0 failures) |
-native ASan leak test OK | 16 KB check OK (8/8)
+Gates: assembleDebug OK | :core:imaging:assembleRelease OK (4 ABIs) |
+lint OK (0 errors, 6 pre-existing version warnings) | test OK (1 JVM test, 0 failures) |
+instrumented tests OK (2 tests, 0 failures) | native ASan leak test OK |
+16 KB check OK (8/8 debug, 8/8 release)
 
 Stubs added: `MatHolder` owns a plain heap buffer as a stand-in for OpenCV's `Mat`; T-02b replaces
 it with the real `cv::Mat` holder. No OpenCV code or dependency is present.
