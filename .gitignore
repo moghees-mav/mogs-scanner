@@ -19,3 +19,6 @@ local.properties
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 /.idea/deviceManager.xml
+
+# Local scratch notes, never part of the build.
+APP_NAME.txt
