@@ -1,19 +1,20 @@
 # Environment
 
-Detected at the first session (2026-12-03). Re-check at the start of every session
-(AGENT_RULES Section 15).
+Detected at session start on 2026-12-03, after the project moved. Re-check at the start of every
+session (AGENT_RULES Section 15).
 
 ## Host
 
 | Item | Value |
 |---|---|
-| OS | Microsoft Windows 10 IoT Enterprise LTSC, 10.0.19044 |
+| OS | Microsoft Windows 10 IoT Enterprise LTSC, 10.0.19044 (64-bit) |
 | Shell | Windows PowerShell 5.1.19041.3031 (Desktop edition) — **not** pwsh 7, **not** bash |
 | Gradle wrapper invocation | `.\gradlew.bat <tasks>` (bash-style `./gradlew` does not apply here) |
 | Path separators | Native Windows form for commands; forward slashes in files and scripts |
-| Repo path | `C:\android_dev\mogs` (short path; keep it) |
-| RAM | 15.8 GB |
-| Free space on `C:` | ~12 GB at session start (watch this: OpenCV/NDK/emulator downloads are large) |
+| Repo path | `C:\Users\MAV-LAPTOP\Downloads\ANDROID APP DEV\mogs` |
+| Repo path length | 50 characters, and it contains a space — native staging goes to `C:/b/mogs` (ADR 002) |
+| RAM | ~15.8 GB (last recorded; WMI is blocked by the session sandbox) |
+| Free space on `C:` | 16.5 GB at session start |
 | PowerShell quirks | `&&` chaining is not available; run one command per line |
 
 ## Toolchain
@@ -27,11 +28,14 @@ Detected at the first session (2026-12-03). Re-check at the start of every sessi
 | `ANDROID_HOME` / `ANDROID_SDK_ROOT` | Not set — use `local.properties` / `sdk.dir`, not env vars |
 | Platform SDKs installed | android-36, android-37.0 |
 | Build tools | 36.0.0, 36.1.0 |
-| CMake (SDK) | 4.1.2 |
-| NDK (SDK) | 30.0.16248370 (only one installed) |
+| CMake (SDK) | 4.1.2 (`cmake;4.1.2`) |
+| NDK (SDK) | 30.0.16248370 (r30, only one installed) |
 | `cmdline-tools` | **Not installed** (`sdkmanager` unavailable) — request approval before installing |
-| Emulator system images | android-36.1 |
-| Physical device | None attached at session start (`adb devices` empty) |
+| Emulator | AVD `Medium_Phone_API_36.1`, attached as `emulator-5554` (API 36, x86_64, 4 KB pages) |
+| `adb` on PATH | No — use `C:\Users\MAV-LAPTOP\AppData\Local\Android\Sdk\platform-tools\adb.exe` |
+| Physical device | None attached |
+| Python | `python` 3.10.11; `py` 3.11.5 |
+| Git | 2.52.0.windows.1 |
 
 ## Build system (pinned)
 
@@ -44,6 +48,18 @@ Detected at the first session (2026-12-03). Re-check at the start of every sessi
 | minSdk | 26 (spec 2.1, non-negotiable) |
 | Java compile target | 11 |
 | Gradle flags | configuration cache enabled in `gradle.properties` |
+
+## Native build (T-02a)
+
+| Item | Value |
+|---|---|
+| NDK | 30.0.16248370, used explicitly by `:core:imaging` (`ndkVersion`) |
+| CMake | 4.1.2, selected by `:core:imaging` (`externalNativeBuild.cmake.version`) |
+| C++ standard | C++17 |
+| STL | `c++_shared` |
+| Dev ABIs (debug) | `arm64-v8a`, `x86_64` |
+| Release ABIs | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` (ADR 002) |
+| CMake staging (Windows) | `C:/b/mogs` (`externalNativeBuild.cmake.buildStagingDirectory`) |
 
 ## Network
 
