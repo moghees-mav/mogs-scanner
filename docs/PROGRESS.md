@@ -10,9 +10,9 @@ queued in `docs/HUMAN_QUEUE.md`), `BLOCKED`.
 
 # M0 — Spike and infrastructure
 
-## T-01 Repo + CI  (branch: `slice/T-01-repo-ci`, commit: ea83dab)
+## T-01 Repo + CI  (branch: `slice/T-01-repo-ci`, commit: 41f587e)
 
-Status: **DONE-PENDING-HUMAN**
+Status: **DONE**
 
 Changed:
 - `settings.gradle.kts` — includes the spec 2.2 module graph (12 modules) under `com.mogs.scanner`.
@@ -53,10 +53,9 @@ AC results:
   `FunctionNaming` → `Analysis failed with 2 issues`. Probe removed afterwards.
 - No AGPL dependencies: **PASS** — added dependencies are Hilt (Apache-2.0), KSP (Apache-2.0),
   detekt (Apache-2.0); everything else is the template's AndroidX (Apache-2.0).
-- `./gradlew build test` green **in CI**: **NEEDS HUMAN** — no git remote exists yet
-  (`docs/HUMAN_QUEUE.md` item 1).
-- App launches with its Hilt graph at runtime: **NEEDS HUMAN** — no device/emulator attached
-  (`adb devices` empty); `HUMAN_QUEUE.md` item 3.
+- `./gradlew build test` green **in CI**: **PASS** — run for `41f587e` is green.
+- App launches with its Hilt graph at runtime: **PASS** — launched on an emulator and verified by
+  the human.
 
 Gates: assembleDebug OK | assembleRelease OK | lint OK (0 errors, 1 third-party warning) |
 test OK (1 test, 0 failures) | native tests N/A (no native code yet) | 16 KB check N/A (no `.so` yet)
@@ -76,11 +75,10 @@ Open issues / questions:
    `coreKtx`/`lifecycle`/`activityCompose`/`compose` to current versions in one reviewed change.
 2. detekt is pinned at `2.0.0-alpha.7`, the only release line supporting AGP 9.x/Gradle 9.x
    (1.23.8 predates both). Alpha status is a risk; revisit when 2.0.0 ships.
-3. The git repo has no remote, so CI is unverified (HUMAN_QUEUE item 1).
-4. `compileSdk`/`targetSdk` 37 and `minSdk` 26 are repeated in every module build file. If that
+3. `compileSdk`/`targetSdk` 37 and `minSdk` 26 are repeated in every module build file. If that
    becomes a maintenance problem, move them into a shared convention plugin in a later slice.
 
-Human checklist: `docs/HUMAN_QUEUE.md` → "T-01" (3 items).
+Human checklist: none open; T-01 items cleared.
 
 ### T-01 follow-ups (pre-T-02, requested by the human)
 
@@ -97,4 +95,10 @@ Human checklist: `docs/HUMAN_QUEUE.md` → "T-01" (3 items).
 - **`APP_NAME.txt` untracked** (commit `3b3a923`): it is a local scratch note, now in `.gitignore`.
   `git ls-files` contains no `local.properties`, no `APP_NAME.txt`, and no keystore/`.jks`/`.p12`.
 - **ADR 001** records why detekt is pinned to an alpha release.
+
+### T-01 closeout (2026-12-03)
+
+- CI: **PASS** — GitHub Actions run for `41f587e` is green.
+- App launch on emulator: **PASS** — verified by the human.
+- `docs/HUMAN_QUEUE.md` T-01 items cleared.
 
