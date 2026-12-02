@@ -1,0 +1,83 @@
+# Progress log
+
+Running log of slices (AGENT_RULES 3.7 / 12). Newest entries at the bottom of their milestone
+section. Every entry records AC results with numbers, stubs, decisions, and open issues.
+
+Legend for status: `DONE` (verified), `DONE-PENDING-HUMAN` (automatable AC green, device/CI AC
+queued in `docs/HUMAN_QUEUE.md`), `BLOCKED`.
+
+---
+
+# M0 — Spike and infrastructure
+
+## T-01 Repo + CI  (branch: `slice/T-01-repo-ci`, commit: pending)
+
+Status: **DONE-PENDING-HUMAN**
+
+Changed:
+- `settings.gradle.kts` — includes the spec 2.2 module graph (12 modules) under `com.mogs.scanner`.
+- `build.gradle.kts` — plugin aliases with `apply false`; detekt applied to every subproject with
+  `buildUponDefaultConfig = true` and `config/detekt/detekt.yml`.
+- `gradle/libs.versions.toml` — every version pinned (AGP 9.5.3, Kotlin 2.2.10, Compose BOM
+  2026.02.01, Hilt 2.60.1, KSP 2.3.14, detekt 2.0.0-alpha.7).
+- `core/{model,imaging,pdfwriter,pdftools}/build.gradle.kts`, `data/`, `ads/`,
+  `feature/{camera,editor,pages,export,pdftools}/build.gradle.kts` — Android library modules with
+  namespace, `compileSdk` 37, `minSdk` 26, Java 11 target, and the dependency edges from spec 2.2.
+- `app/build.gradle.kts` — Hilt + KSP plugins, module dependencies, unchanged template Android config.
+- `app/src/main/java/com/mogs/scanner/MogsApplication.kt` — `@HiltAndroidApp` (new).
+- `app/src/main/java/com/mogs/scanner/MainActivity.kt` — `@AndroidEntryPoint` plus an injected
+  `@ApplicationContext` used at startup, so the graph is proven at runtime and not only at compile
+  time.
+- `app/src/main/AndroidManifest.xml` — `android:name=".MogsApplication"`.
+- `app/src/main/java/com/mogs/scanner/ui/theme/{Color,Theme,Type}.kt`,
+  `app/src/test/java/com/mogs/scanner/ExampleUnitTest.kt` — template style violations fixed at the
+  cause (missing final newline, wildcard import).
+- `config/detekt/detekt.yml` — one rule *configuration* (Compose PascalCase names), no rules disabled.
+- `.gitignore`, `.gitattributes` (LF/CRLF rules per AGENT_RULES 15.5).
+- `.github/workflows/ci.yml` — wrapper validation, JDK 25, `./gradlew build test`, report upload.
+- `docs/{ENVIRONMENT.md,PROGRESS.md,KNOWN_WARNINGS.md,HUMAN_QUEUE.md,DEBUG_LOG.md,briefs/T-01.md}`.
+
+AC results:
+- `./gradlew build test` green locally (`.\gradlew.bat build test`, JDK 25, Gradle 9.6.0):
+  **PASS** — `BUILD SUCCESSFUL in 2m 56s`; first cold build `6m 39s` (dependency download).
+- Module layout per spec 2.2: **PASS** — `:app`, `:core:model`, `:core:imaging`, `:core:pdfwriter`,
+  `:core:pdftools`, `:data`, `:ads`, `:feature:{camera,editor,pages,export,pdftools}` all included
+  and configured.
+- `.gitattributes`, `docs/ENVIRONMENT.md`, `docs/PROGRESS.md`, `docs/KNOWN_WARNINGS.md` exist:
+  **PASS**.
+- Hilt component generated and Compose shell compiles: **PASS** — `:app:kspDebugKotlin` and
+  `:app:kspReleaseKotlin` executed; `:app` compiles against `hilt-android` 2.60.1.
+- Static analysis actually runs (not silently skipping): **PASS** — detekt failed the build with 8
+  real findings before the fixes (4 × `NewLineAtEndOfFile`, 3 × `FunctionNaming`, 1 ×
+  `WildcardImport`), and a temporary probe file in `:core:model` produced
+  `FunctionNaming` → `Analysis failed with 2 issues`. Probe removed afterwards.
+- No AGPL dependencies: **PASS** — added dependencies are Hilt (Apache-2.0), KSP (Apache-2.0),
+  detekt (Apache-2.0); everything else is the template's AndroidX (Apache-2.0).
+- `./gradlew build test` green **in CI**: **NEEDS HUMAN** — no git remote exists yet
+  (`docs/HUMAN_QUEUE.md` item 1).
+- App launches with its Hilt graph at runtime: **NEEDS HUMAN** — no device/emulator attached
+  (`adb devices` empty); `HUMAN_QUEUE.md` item 3.
+
+Gates: assembleDebug OK | assembleRelease OK | lint OK (0 errors, 1 third-party warning) |
+test OK (1 test, 0 failures) | native tests N/A (no native code yet) | 16 KB check N/A (no `.so` yet)
+
+Stubs added: none. (The eleven library modules have no source files yet — they are empty on
+purpose; each gets real code in its own slice.)
+
+Decisions/ADRs: none deviating from the spec. Two process choices are recorded in
+`docs/briefs/T-01.md`: Android-library modules everywhere instead of mixing a JVM module, and
+detekt instead of the ktlint Gradle plugin (the latter cannot find sources in AGP 9 built-in
+Kotlin modules — ktlint-gradle#1008).
+
+Open issues / questions:
+1. `androidx.lifecycle:lifecycle-runtime-ktx:2.6.1` ships a lint jar that AGP 9.5.3 cannot load
+   (`ObsoleteLintCustomCheck`: `UnsafeLifecycleWhenUsage`, `RepeatOnLifecycleWrongUsage` skipped).
+   Not fixable at the cause without a dependency upgrade, which needs approval. Proposed: bump
+   `coreKtx`/`lifecycle`/`activityCompose`/`compose` to current versions in one reviewed change.
+2. detekt is pinned at `2.0.0-alpha.7`, the only release line supporting AGP 9.x/Gradle 9.x
+   (1.23.8 predates both). Alpha status is a risk; revisit when 2.0.0 ships.
+3. The git repo has no remote, so CI is unverified (HUMAN_QUEUE item 1).
+4. `compileSdk`/`targetSdk` 37 and `minSdk` 26 are repeated in every module build file. If that
+   becomes a maintenance problem, move them into a shared convention plugin in a later slice.
+
+Human checklist: `docs/HUMAN_QUEUE.md` → "T-01" (3 items).

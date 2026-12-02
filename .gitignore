@@ -1,0 +1,21 @@
+*.iml
+.gradle/
+.kotlin/
+/build/
+**/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+.DS_Store
+*.hprof
+/app/release/
+
+# IntelliJ/Android Studio: keep shared project config, ignore per-user state.
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+/.idea/deviceManager.xml

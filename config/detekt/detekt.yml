@@ -1,0 +1,15 @@
+# Detekt configuration (T-01).
+#
+# Everything not listed here inherits detekt's default configuration, because every module sets
+# `buildUponDefaultConfig = true` (root build.gradle.kts). New detekt rules therefore apply
+# automatically; nothing is silenced globally.
+#
+# This file configures *conventions*, it does not disable rules: rules stay active and only
+# their notion of a conforming name is adjusted where the platform convention differs.
+
+naming:
+  FunctionNaming:
+    # Compose UI functions are PascalCase by convention. lowerCamelCase would force names that
+    # contradict the Compose idiom (and Android Studio's own templates).
+    ignoreAnnotated:
+      - "Composable"
