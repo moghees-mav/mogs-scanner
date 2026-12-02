@@ -34,6 +34,12 @@ jobs:
           distribution: temurin
           java-version: "25"
 
+      - name: Install NDK and CMake
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;30.0.16248370" "cmake;4.1.2"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -42,6 +48,10 @@ jobs:
       # explicitly because the spec asks for it and it makes the intent obvious.
       - name: Build and test
         run: ./gradlew build test --no-daemon --stacktrace
+
+      # T-02a acceptance criterion: every packaged .so is 16 KB page-aligned.
+      - name: Check 16 KB alignment
+        run: python3 tools/check_16kb_alignment.py --require-any app/build/intermediates/merged_native_libs
 
       - name: Upload test and lint reports
         if: always()
