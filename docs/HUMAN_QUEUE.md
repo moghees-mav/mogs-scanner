@@ -24,3 +24,8 @@ Format:
 3. Install the app on a device or emulator and launch it once (verifies the Hilt graph and the
    Compose theme at runtime, not just at compile time).
    Expected: app launches to a "MOGS" screen with no crash and no Hilt error in logcat.
+4. After the three items above pass, merge the slice into `main`:
+   `git switch main` then `git merge --ff-only slice/T-01-repo-ci`.
+   Expected: `main` now has the two T-01 commits; `git log --oneline` shows `489c637` and
+   `41832d0`. (`main` is currently unborn: the slice branch holds the entire history because the
+   repository was initialised in this slice.)
