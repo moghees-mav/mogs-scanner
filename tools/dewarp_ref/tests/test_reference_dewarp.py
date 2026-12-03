@@ -17,6 +17,7 @@ import numpy as np
 TOOL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL_ROOT))
 
+from fidelity import fidelity_stats  # noqa: E402
 from reference_dewarp import (  # noqa: E402
     ASPECT_A4,
     ASPECT_AUTO,
@@ -47,6 +48,35 @@ def _spacing_cv(curve, count: int = 129) -> float:
     points = curve.sample_uniform(count)
     step = np.linalg.norm(np.diff(points, axis=0), axis=1)
     return float(np.std(step) / np.mean(step))
+
+
+def _rotated_rectangle_contour(angle_deg: float) -> dict:
+    """Rectangle turned about the image centre; its edges are not axis-aligned."""
+    angle = np.deg2rad(angle_deg)
+    cos_a, sin_a = np.cos(angle), np.sin(angle)
+    cx, cy = 0.5, 0.5
+    half_w, half_h = 0.18, 0.18
+    n = 6
+    top_local = np.stack(
+        [np.linspace(-half_w, half_w, n), np.full(n, -half_h)], axis=1
+    )
+    bottom_local = np.stack(
+        [np.linspace(-half_w, half_w, n), np.full(n, half_h)], axis=1
+    )
+
+    def rotate(points: np.ndarray) -> np.ndarray:
+        x = cx + cos_a * points[:, 0] - sin_a * points[:, 1]
+        y = cy + sin_a * points[:, 0] + cos_a * points[:, 1]
+        return np.stack([x, y], axis=1)
+
+    return {"top": rotate(top_local), "bottom": rotate(bottom_local)}
+
+
+def _triangle_identity(predicted: np.ndarray, reference: np.ndarray) -> None:
+    stats = fidelity_stats(predicted, reference)
+    np.testing.assert_allclose(stats.aspect_ratio, 1.0, atol=1e-9)
+    np.testing.assert_allclose(stats.rms_px, 0.0, atol=1e-9)
+    np.testing.assert_allclose(stats.horizontal_scale_cv, 0.0, atol=1e-12)
 
 
 class ArcLengthTest(unittest.TestCase):
@@ -198,6 +228,59 @@ class ValidationTest(unittest.TestCase):
         with self.assertRaises(DewarpError):
             Contour(top, bottom)
 
+    def test_rejects_self_looping_edge(self) -> None:
+        # The edge walks forward, doubles back, then continues: projection on the chord reverses.
+        top = np.array(
+            [[0.10, 0.20], [0.30, 0.20], [0.70, 0.22], [0.40, 0.24], [0.90, 0.20]]
+        )
+        bottom = np.array([[0.10, 0.80], [0.40, 0.80], [0.70, 0.80], [0.90, 0.80]])
+        with self.assertRaises(DewarpError):
+            Contour(top, bottom)
+
+    def test_accepts_contour_rotated_60_degrees(self) -> None:
+        contour = Contour(**_rotated_rectangle_contour(60.0))
+        page = DewarpMap(contour, (800, 1000), ASPECT_AUTO)
+        self.assertGreater(page.output_size.width, 1)
+        self.assertGreater(page.output_size.height, 1)
+
+    def test_accepts_contour_rotated_90_degrees(self) -> None:
+        # A 90-degree page has a top edge that is vertical: x is constant, y increases.
+        contour = Contour(**_rotated_rectangle_contour(90.0))
+        page = DewarpMap(contour, (800, 1000), ASPECT_AUTO)
+        self.assertGreater(page.output_size.width, 1)
+        self.assertGreater(page.output_size.height, 1)
+
+    def test_rejects_folded_contour(self) -> None:
+        # Top is flat; bottom rises through it, so the coarse cells near the right flip sign.
+        top = np.array([[0.10, 0.50], [0.40, 0.50], [0.70, 0.50], [0.90, 0.50]])
+        bottom = np.array([[0.10, 0.80], [0.40, 0.62], [0.70, 0.42], [0.90, 0.25]])
+        with self.assertRaises(DewarpError):
+            DewarpMap(Contour(top, bottom), (800, 1000), ASPECT_AUTO)
+
+    def test_min_cell_area_ratio_is_reported_for_a_valid_page(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+
+        ratio = page.min_cell_area_ratio
+        self.assertGreaterEqual(ratio, 0.0)
+        self.assertLessEqual(ratio, 1.0)
+        self.assertGreater(ratio, 0.1, "ordinary bowed page should not be near-degenerate")
+
+    def test_side_endpoint_within_tolerance_is_snapped(self) -> None:
+        bowed = _bowed_contour()
+        left = np.array(bowed["left"], copy=True)
+        left[0] = left[0] + np.array([5e-4, 5e-4])
+        contour = Contour(bowed["top"], bowed["bottom"], left, bowed["right"])
+
+        np.testing.assert_array_equal(contour.left[0], contour.top[0])
+
+    def test_side_endpoint_outside_tolerance_is_rejected(self) -> None:
+        bowed = _bowed_contour()
+        left = np.array(bowed["left"], copy=True)
+        left[0] = left[0] + np.array([2e-3, 0.0])
+        with self.assertRaises(DewarpError):
+            Contour(bowed["top"], bowed["bottom"], left, bowed["right"])
+
     def test_rejects_unknown_aspect(self) -> None:
         with self.assertRaises(DewarpError):
             compute_output_size(100.0, 100.0, 140.0, 140.0, aspect="b5")
@@ -268,6 +351,44 @@ class InvertTest(unittest.TestCase):
 
         self.assertLess(float(residual.max()), 1e-9)
         np.testing.assert_allclose(uv[:, 0], u, atol=1e-7)
+
+
+class FidelityTest(unittest.TestCase):
+    @staticmethod
+    def _grid(rows: int = 65, cols: int = 65) -> np.ndarray:
+        gx, gy = np.meshgrid(
+            np.linspace(0.0, 100.0, cols), np.linspace(0.0, 140.0, rows), indexing="xy"
+        )
+        return np.stack([gx, gy], axis=-1)
+
+    def test_identity_has_zero_error_and_unit_aspect(self) -> None:
+        grid = self._grid()
+        _triangle_identity(grid, grid)
+
+    def test_detects_global_anisotropic_stretch(self) -> None:
+        reference = self._grid()
+        predicted = reference * np.array([1.2, 0.9]) + np.array([3.0, -2.0])
+
+        stats = fidelity_stats(predicted, reference)
+
+        np.testing.assert_allclose(stats.rms_px, 0.0, atol=1e-9)
+        np.testing.assert_allclose(stats.aspect_ratio, 1.2 / 0.9, rtol=1e-12)
+        np.testing.assert_allclose(stats.horizontal_scale_cv, 0.0, atol=1e-12)
+
+    def test_detects_nonuniform_horizontal_scale(self) -> None:
+        reference = self._grid()
+        predicted = reference.copy()
+        # Smooth compression/expansion along x: local scale varies, global fit stays ~1.
+        predicted[..., 0] = reference[..., 0] + 8.0 * np.sin(
+            2.0 * np.pi * reference[..., 0] / 100.0
+        )
+
+        stats = fidelity_stats(predicted, reference)
+
+        self.assertGreater(stats.horizontal_scale_cv, 0.15)
+        # The global fit absorbs some of the ripple, but stays in the unit-scale neighbourhood;
+        # the point of the metric is that the local CV sees what a global fit cannot.
+        self.assertAlmostEqual(stats.aspect_ratio, 1.0, delta=0.2)
 
 
 class FixtureTest(unittest.TestCase):

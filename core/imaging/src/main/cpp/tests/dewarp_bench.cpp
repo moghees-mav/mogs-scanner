@@ -137,8 +137,9 @@ int main(int argc, char** argv) {
     }
   }
 
-  std::printf("mogs_dewarp_bench: emulator binary (x86_64 Android), OpenCV %s\n",
-              cv::getVersionString().c_str());
+  std::printf(
+      "mogs_dewarp_bench: emulator binary (x86_64 Android), OpenCV %s, coarse mesh %dx%d nodes\n",
+      cv::getVersionString().c_str(), mogs::dewarp::kCoarseCols, mogs::dewarp::kCoarseRows);
   const Contour contour = makeContour();
   const double rss_start = peakRssMb();
   const double heap_start = heapInUseMb();
@@ -174,8 +175,11 @@ int main(int argc, char** argv) {
     const std::size_t strip_map_last_bytes =
         static_cast<std::size_t>(output.height % 256) *
         static_cast<std::size_t>(output.width) * 8U;
+    const std::size_t coarse_map_bytes = static_cast<std::size_t>(mogs::dewarp::kCoarseRows) *
+                                         static_cast<std::size_t>(mogs::dewarp::kCoarseCols) *
+                                         sizeof(cv::Vec2d);
     const double declared_mib = static_cast<double>(source_bytes + output_bytes + strip_map_bytes +
-                                                    strip_map_last_bytes + 17920U) /
+                                                    strip_map_last_bytes + coarse_map_bytes) /
                                 (1024.0 * 1024.0);
 
     const PageStats stats = runPage(source, map, 256, 3);

@@ -10,12 +10,15 @@
 namespace mogs::dewarp {
 
 // Fixed algorithm constants (docs/adr/005-dewarp-math.md). Not tunables.
-inline constexpr int kCoarseCols = 40;
-inline constexpr int kCoarseRows = 56;
+// Mesh density: 2x per axis over the original 40x56, per the B1 decision in ADR 005 amendment
+// 2026-12-04 (bilinear error scales ~h^2). One shared pair of constants for the whole port.
+inline constexpr int kCoarseCols = 80;
+inline constexpr int kCoarseRows = 112;
 inline constexpr int kArcSamplesPerSegment = 32;
 inline constexpr int kMinEdgePoints = 4;
 inline constexpr int kMinSidePoints = 2;
 inline constexpr double kMinSpacing = 1e-6;
+inline constexpr double kSideEndpointTolerance = 1e-3;
 inline constexpr int kMaxOutputSide = 20000;
 inline constexpr long long kMaxOutputPixels = 80000000LL;
 inline constexpr int kDefaultStripRows = 256;
@@ -78,6 +81,10 @@ class Map {
   const Contour& contour() const noexcept { return contour_; }
   bool ruledOnly() const noexcept { return ruled_only_; }
 
+  // Minimum coarse-cell area divided by the mean coarse-cell area (ADR 005 amendment C1).
+  // Non-positive cells are rejected at construction; a valid map has a ratio in (0, 1].
+  double minCellAreaRatio() const noexcept { return min_cell_area_ratio_; }
+
   // Coons patch S(u, v) in image pixels. u/v are clamped to [0,1] by the edge curves.
   Point2d eval(double u, double v) const;
 
@@ -97,11 +104,21 @@ class Map {
   ImageSize image_size_{};
   OutputSize output_{};
   bool ruled_only_ = false;
+  double min_cell_area_ratio_ = 0.0;
 };
 
 // Owned map for API callers that want heap lifetime (JNI handle, benchmark).
 std::unique_ptr<Map> makeMap(const Contour& normalized, ImageSize image_size, Aspect aspect,
                              int target_dpi = 0);
+
+// Coarse 80x112 mesh in image pixels, row-major (kCoarseRows * kCoarseCols entries). Each node is
+// the exact Coons evaluation used by dewarpStrips.
+void buildCoarseMesh(const Map& map, std::vector<cv::Vec2d>& mesh);
+
+// Fills `strip_map` (CV_32FC2, output width x strip height) for the strip whose first output row
+// is `y0`, from the coarse mesh, exactly as dewarpStrips does. Exposed so tests can measure the
+// bilinear-mesh interpolation error against the exact Map::eval (T-04b, amendment B1).
+void buildStripMap(const Map& map, const std::vector<cv::Vec2d>& mesh, int y0, cv::Mat& strip_map);
 
 // Remap `source` (CV_8UC3, BGR) into the flattened page strip by strip.
 //

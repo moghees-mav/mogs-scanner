@@ -69,6 +69,23 @@ class DewarpSession internal constructor(
         NativeDewarp.nativeSampleMap(liveHandle(), columns, rows)
 
     /**
+     * Minimum coarse-cell area divided by the mean (ADR 005 amendment C1).
+     *
+     * The map constructor already rejects non-positive cells, so this is a near-degeneracy warning
+     * signal for the editor (T-07); it is in `(0, 1]` for a valid map.
+     */
+    fun minCellAreaRatio(): Double = NativeDewarp.nativeMinCellAreaRatio(liveHandle())
+
+    /**
+     * Per-pixel bilinear-mesh vs exact-map error: `[max, p99.9]` in source px (amendment B1).
+     *
+     * Instrumented-test diagnostic; it evaluates the exact map at every output pixel, so it is
+     * deliberately not on any UI path.
+     */
+    fun meshInterpolationError(): DoubleArray =
+        NativeDewarp.nativeMeshInterpolationError(liveHandle())
+
+    /**
      * Remap [sourcePath] into the flattened page and write PNG to [destinationPath].
      *
      * Pixels stay native: the paths go to `cv::imread`/`cv::imwrite`, never through JNI arrays.

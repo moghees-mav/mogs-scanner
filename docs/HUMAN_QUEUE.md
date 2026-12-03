@@ -90,3 +90,25 @@ Format:
    band at the page edge. The heavy sample keeps a small residual bow by design (0.56 px metric).
 4. **Carried from T-02a/T-02b (unchanged by T-04)**: HWASan run on arm64, and the 16 KB runtime
    check (`getconf PAGE_SIZE` = 16384) on a 16 KB-page device.
+
+## T-04b — commit b9e906f (hardening) + 4133b24 (B1 mesh) — Status: OPEN
+
+1. **CI**: push the branch and open the `synthetic generator and metrics harness` job.
+   Expected: `Dewarp reference unit tests` reports **36 tests OK**; the B1 step prints
+   `coarse mesh: 80x112 nodes` and `rows: 30  failing (p99.9 >= 0.25): 0`, with worst p99.9
+   ~0.1359 px; the A1 evaluation still exits 0. A non-zero exit or a `FAIL` row is a failure.
+2. **Section 11 second opinion (dewarp math)**: review ADR 005 including the 2026-12-04 amendment
+   and the B1 decision. Focus on the arc-length/Coons conventions, the 80x112 mesh choice, the
+   A1 fidelity numbers (heavy is worse than the homography), and whether the regenerated fixtures
+   remain a credible oracle. No code change requested.
+3. **Device timing**: run `mogs_dewarp_bench full` on a physical device or a freshly booted
+   emulator. Expected: it completes and prints `PASS`; do **not** compare against the historical
+   T-04/T-04b emulator numbers (the delta was an environment outlier, see `docs/DEBUG_LOG.md`).
+   The spec 3.3 targets (30-60 ms preview, ~0.6-1 s full) still need real hardware.
+4. **Closed in-slice**: the B1 mesh decision (80x112) was approved, implemented, and re-measured;
+   no human decision remains for it.
+
+## Cleared
+
+- **T-04b B1 mesh decision**: approved 2026-12-04 (80x112, 2x per axis), implemented and verified
+  by the agent; worst p99.9 0.1359 px against the 0.25 px target. Cleared 2026-12-04.

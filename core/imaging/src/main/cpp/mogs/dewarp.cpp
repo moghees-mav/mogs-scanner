@@ -33,29 +33,51 @@ void requireFinite(const std::vector<Point2d>& points, const std::string& name) 
   }
 }
 
-void validateMonotonic(const std::vector<Point2d>& points, int axis, const std::string& name) {
+// Strict forward progress when projected onto the edge's chord direction. This accepts pages
+// rotated past 45 degrees (an edge need not be monotonic in x or y) and rejects backtracking /
+// self-loops. The 1e-6 duplicate guard is preserved on the projected spacing.
+void validateChordMonotonic(const std::vector<Point2d>& points, const std::string& name) {
+  const Point2d chord{points.back().x - points.front().x, points.back().y - points.front().y};
+  const double length = std::hypot(chord.x, chord.y);
+  if (!(length >= kMinSpacing)) {
+    throw DewarpError(name + ": first and last points coincide");
+  }
+  const Point2d direction{chord.x / length, chord.y / length};
+  double previous = points.front().x * direction.x + points.front().y * direction.y;
   for (std::size_t i = 1; i < points.size(); ++i) {
-    const double previous = axis == 0 ? points[i - 1].x : points[i - 1].y;
-    const double current = axis == 0 ? points[i].x : points[i].y;
+    const double current = points[i].x * direction.x + points[i].y * direction.y;
     const double delta = current - previous;
     if (delta <= 0.0) {
-      throw DewarpError(name + ": coordinates must be strictly increasing along axis " +
-                        std::to_string(axis));
+      throw DewarpError(name + ": points must advance strictly along the edge chord direction");
     }
     if (delta < kMinSpacing) {
       throw DewarpError(name + ": consecutive points are closer than 1e-6 normalized");
     }
+    previous = current;
   }
 }
 
-void validateEdge(const std::vector<Point2d>& points, const std::string& name, int min_points,
-                  int axis) {
+void validateEdge(const std::vector<Point2d>& points, const std::string& name, int min_points) {
   if (static_cast<int>(points.size()) < min_points) {
     throw DewarpError(name + ": needs at least " + std::to_string(min_points) + " points, got " +
                       std::to_string(points.size()));
   }
   requireFinite(points, name);
-  validateMonotonic(points, axis, name);
+  validateChordMonotonic(points, name);
+}
+
+// Side endpoints are shared with the touching top/bottom corners. Snap only rounding-level
+// differences; a larger mismatch is a contour-consistency error, not something to overwrite.
+void snapSideEndpoints(std::vector<Point2d>& side, const Point2d& first_corner,
+                       const Point2d& last_corner, const std::string& name) {
+  if (chord(side.front(), first_corner) > kSideEndpointTolerance) {
+    throw DewarpError(name + ": first endpoint is not within 1e-3 of its corner");
+  }
+  if (chord(side.back(), last_corner) > kSideEndpointTolerance) {
+    throw DewarpError(name + ": last endpoint is not within 1e-3 of its corner");
+  }
+  side.front() = first_corner;
+  side.back() = last_corner;
 }
 
 OutputSize clampOutput(int width, int height) {
@@ -287,24 +309,24 @@ Map::Map(const Contour& normalized, ImageSize image_size, Aspect aspect, int tar
   image_size_ = image_size;
   contour_ = normalized;
 
-  validateEdge(contour_.top, "top", kMinEdgePoints, 0);
-  validateEdge(contour_.bottom, "bottom", kMinEdgePoints, 0);
+  validateEdge(contour_.top, "top", kMinEdgePoints);
+  validateEdge(contour_.bottom, "bottom", kMinEdgePoints);
 
   if (!contour_.left.empty()) {
     if (static_cast<int>(contour_.left.size()) < kMinSidePoints) {
       throw DewarpError("left: needs at least 2 points");
     }
-    contour_.left.front() = contour_.top.front();
-    contour_.left.back() = contour_.bottom.front();
-    validateEdge(contour_.left, "left", kMinSidePoints, 1);
+    requireFinite(contour_.left, "left");
+    snapSideEndpoints(contour_.left, contour_.top.front(), contour_.bottom.front(), "left");
+    validateChordMonotonic(contour_.left, "left");
   }
   if (!contour_.right.empty()) {
     if (static_cast<int>(contour_.right.size()) < kMinSidePoints) {
       throw DewarpError("right: needs at least 2 points");
     }
-    contour_.right.front() = contour_.top.back();
-    contour_.right.back() = contour_.bottom.back();
-    validateEdge(contour_.right, "right", kMinSidePoints, 1);
+    requireFinite(contour_.right, "right");
+    snapSideEndpoints(contour_.right, contour_.top.back(), contour_.bottom.back(), "right");
+    validateChordMonotonic(contour_.right, "right");
   }
 
   const double width = static_cast<double>(image_size.width);
@@ -333,6 +355,33 @@ Map::Map(const Contour& normalized, ImageSize image_size, Aspect aspect, int tar
 
   output_ = computeOutputSize(top_->length(), bottom_->length(), left_->length(), right_->length(),
                               aspect, target_dpi);
+
+  // Fold-over check (ADR 005 amendment C1): every coarse cell must keep the same (positive)
+  // orientation. A folded page still renders, so it must be rejected here rather than later.
+  std::vector<cv::Vec2d> mesh;
+  buildCoarseMesh(*this, mesh);
+  double min_area = std::numeric_limits<double>::infinity();
+  double area_sum = 0.0;
+  for (int row = 0; row < kCoarseRows - 1; ++row) {
+    for (int col = 0; col < kCoarseCols - 1; ++col) {
+      const cv::Vec2d& a = mesh[static_cast<std::size_t>(row) * kCoarseCols + col];
+      const cv::Vec2d& b = mesh[static_cast<std::size_t>(row) * kCoarseCols + col + 1];
+      const cv::Vec2d& c = mesh[static_cast<std::size_t>(row + 1) * kCoarseCols + col + 1];
+      const cv::Vec2d& d = mesh[static_cast<std::size_t>(row + 1) * kCoarseCols + col];
+      const auto cross = [](const cv::Vec2d& p, const cv::Vec2d& q) {
+        return p[0] * q[1] - q[0] * p[1];
+      };
+      const double area =
+          0.5 * (cross(a, b) + cross(b, c) + cross(c, d) + cross(d, a));
+      if (!(area > 0.0)) {
+        throw DewarpError("coarse mesh folds over: a cell has non-positive signed area");
+      }
+      min_area = std::min(min_area, area);
+      area_sum += area;
+    }
+  }
+  const double mean_area = area_sum / static_cast<double>((kCoarseRows - 1) * (kCoarseCols - 1));
+  min_cell_area_ratio_ = min_area / mean_area;
 }
 
 Map::~Map() = default;
@@ -371,6 +420,71 @@ std::unique_ptr<Map> makeMap(const Contour& normalized, ImageSize image_size, As
   return std::make_unique<Map>(normalized, image_size, aspect, target_dpi);
 }
 
+void buildCoarseMesh(const Map& map, std::vector<cv::Vec2d>& mesh) {
+  mesh.resize(static_cast<std::size_t>(kCoarseRows) * kCoarseCols);
+  for (int row = 0; row < kCoarseRows; ++row) {
+    const double v = static_cast<double>(row) / static_cast<double>(kCoarseRows - 1);
+    for (int col = 0; col < kCoarseCols; ++col) {
+      const double u = static_cast<double>(col) / static_cast<double>(kCoarseCols - 1);
+      const Point2d point = map.eval(u, v);
+      mesh[static_cast<std::size_t>(row) * kCoarseCols + col] = cv::Vec2d(point.x, point.y);
+    }
+  }
+}
+
+void buildStripMap(const Map& map, const std::vector<cv::Vec2d>& mesh, int y0,
+                   cv::Mat& strip_map) {
+  const OutputSize output = map.output();
+  if (mesh.size() != static_cast<std::size_t>(kCoarseRows) * kCoarseCols) {
+    throw DewarpError("coarse mesh has the wrong size");
+  }
+  if (strip_map.type() != CV_32FC2 || strip_map.cols != output.width) {
+    throw DewarpError("strip map must be CV_32FC2 with the map's output width");
+  }
+  if (y0 < 0 || strip_map.rows <= 0 || y0 + strip_map.rows > output.height) {
+    throw DewarpError("strip rows are outside the output image");
+  }
+
+  std::vector<int> column_index(static_cast<std::size_t>(output.width));
+  std::vector<double> column_fraction(static_cast<std::size_t>(output.width));
+  for (int x = 0; x < output.width; ++x) {
+    const double gx = static_cast<double>(x) / static_cast<double>(output.width - 1) *
+                      static_cast<double>(kCoarseCols - 1);
+    int index = static_cast<int>(std::floor(gx));
+    index = std::min(index, kCoarseCols - 2);
+    column_index[static_cast<std::size_t>(x)] = index;
+    column_fraction[static_cast<std::size_t>(x)] = gx - static_cast<double>(index);
+  }
+
+  for (int row = 0; row < strip_map.rows; ++row) {
+    const int y = y0 + row;
+    const double gy = static_cast<double>(y) / static_cast<double>(output.height - 1) *
+                      static_cast<double>(kCoarseRows - 1);
+    int row_index = static_cast<int>(std::floor(gy));
+    row_index = std::min(row_index, kCoarseRows - 2);
+    const double row_fraction = gy - static_cast<double>(row_index);
+
+    const cv::Vec2d* upper = mesh.data() + static_cast<std::size_t>(row_index) * kCoarseCols;
+    const cv::Vec2d* lower = mesh.data() + static_cast<std::size_t>(row_index + 1) * kCoarseCols;
+    cv::Vec2f* output_row = strip_map.ptr<cv::Vec2f>(row);
+    for (int x = 0; x < output.width; ++x) {
+      const int index = column_index[static_cast<std::size_t>(x)];
+      const double fraction = column_fraction[static_cast<std::size_t>(x)];
+      const cv::Vec2d& m00 = upper[index];
+      const cv::Vec2d& m10 = upper[index + 1];
+      const cv::Vec2d& m01 = lower[index];
+      const cv::Vec2d& m11 = lower[index + 1];
+      const double top_x = m00[0] + fraction * (m10[0] - m00[0]);
+      const double top_y = m00[1] + fraction * (m10[1] - m00[1]);
+      const double bottom_x = m01[0] + fraction * (m11[0] - m01[0]);
+      const double bottom_y = m01[1] + fraction * (m11[1] - m01[1]);
+      const double source_x = top_x + row_fraction * (bottom_x - top_x);
+      const double source_y = top_y + row_fraction * (bottom_y - top_y);
+      output_row[x] = cv::Vec2f(static_cast<float>(source_x), static_cast<float>(source_y));
+    }
+  }
+}
+
 void dewarpStrips(const cv::Mat& source, cv::Mat& dest, const Map& map, int strip_rows,
                   int interpolation, DewarpStats* stats) {
   if (strip_rows < kMinStripRows || strip_rows > kMaxStripRows) {
@@ -391,26 +505,8 @@ void dewarpStrips(const cv::Mat& source, cv::Mat& dest, const Map& map, int stri
   const OutputSize output = map.output();
   cv::Mat destination(output.height, output.width, CV_8UC3);
 
-  std::vector<cv::Vec2d> mesh(static_cast<std::size_t>(kCoarseRows) * kCoarseCols);
-  for (int row = 0; row < kCoarseRows; ++row) {
-    const double v = static_cast<double>(row) / static_cast<double>(kCoarseRows - 1);
-    for (int col = 0; col < kCoarseCols; ++col) {
-      const double u = static_cast<double>(col) / static_cast<double>(kCoarseCols - 1);
-      const Point2d point = map.eval(u, v);
-      mesh[static_cast<std::size_t>(row) * kCoarseCols + col] = cv::Vec2d(point.x, point.y);
-    }
-  }
-
-  std::vector<int> column_index(static_cast<std::size_t>(output.width));
-  std::vector<double> column_fraction(static_cast<std::size_t>(output.width));
-  for (int x = 0; x < output.width; ++x) {
-    const double gx = static_cast<double>(x) / static_cast<double>(output.width - 1) *
-                      static_cast<double>(kCoarseCols - 1);
-    int index = static_cast<int>(std::floor(gx));
-    index = std::min(index, kCoarseCols - 2);
-    column_index[static_cast<std::size_t>(x)] = index;
-    column_fraction[static_cast<std::size_t>(x)] = gx - static_cast<double>(index);
-  }
+  std::vector<cv::Vec2d> mesh;
+  buildCoarseMesh(map, mesh);
 
   if (stats != nullptr) {
     stats->strip_ms.clear();
@@ -421,34 +517,7 @@ void dewarpStrips(const cv::Mat& source, cv::Mat& dest, const Map& map, int stri
     const int strip_height = y1 - y0;
 
     cv::Mat strip_map(strip_height, output.width, CV_32FC2);
-    for (int row = 0; row < strip_height; ++row) {
-      const int y = y0 + row;
-      const double gy = static_cast<double>(y) / static_cast<double>(output.height - 1) *
-                        static_cast<double>(kCoarseRows - 1);
-      int row_index = static_cast<int>(std::floor(gy));
-      row_index = std::min(row_index, kCoarseRows - 2);
-      const double row_fraction = gy - static_cast<double>(row_index);
-
-      const cv::Vec2d* upper = mesh.data() + static_cast<std::size_t>(row_index) * kCoarseCols;
-      const cv::Vec2d* lower =
-          mesh.data() + static_cast<std::size_t>(row_index + 1) * kCoarseCols;
-      cv::Vec2f* output_row = strip_map.ptr<cv::Vec2f>(row);
-      for (int x = 0; x < output.width; ++x) {
-        const int index = column_index[static_cast<std::size_t>(x)];
-        const double fraction = column_fraction[static_cast<std::size_t>(x)];
-        const cv::Vec2d& m00 = upper[index];
-        const cv::Vec2d& m10 = upper[index + 1];
-        const cv::Vec2d& m01 = lower[index];
-        const cv::Vec2d& m11 = lower[index + 1];
-        const double top_x = m00[0] + fraction * (m10[0] - m00[0]);
-        const double top_y = m00[1] + fraction * (m10[1] - m00[1]);
-        const double bottom_x = m01[0] + fraction * (m11[0] - m01[0]);
-        const double bottom_y = m01[1] + fraction * (m11[1] - m01[1]);
-        const double source_x = top_x + row_fraction * (bottom_x - top_x);
-        const double source_y = top_y + row_fraction * (bottom_y - top_y);
-        output_row[x] = cv::Vec2f(static_cast<float>(source_x), static_cast<float>(source_y));
-      }
-    }
+    buildStripMap(map, mesh, y0, strip_map);
 
     cv::Mat strip;
     cv::remap(source, strip, strip_map, cv::noArray(), interpolation, cv::BORDER_REPLICATE);

@@ -4,7 +4,7 @@ Pipeline, exactly as documented in ``docs/adr/005-dewarp-math.md``:
 
 1. interpolating centripetal Catmull-Rom splines through every boundary,
 2. arc-length reparameterization of all four boundaries,
-3. Coons patch evaluated on a coarse 40x56 mesh,
+3. Coons patch evaluated on a coarse 80x112 mesh,
 4. per-pixel map upsampled from the coarse mesh in horizontal strips and ``cv2.remap``-ed.
 
 Coordinates in this module are image pixels; :class:`Contour` takes normalized [0,1] input and
@@ -23,12 +23,15 @@ import cv2
 import numpy as np
 
 # Fixed algorithm constants. They are part of the ADR, not tunables.
-COARSE_COLS = 40
-COARSE_ROWS = 56
+# Mesh density: 2x per axis over the original 40x56, per the B1 decision in ADR 005 amendment
+# 2026-12-04 (bilinear error scales ~h^2). One shared pair of constants for the whole reference.
+COARSE_COLS = 80
+COARSE_ROWS = 112
 ARC_SAMPLES_PER_SEGMENT = 32
 MIN_EDGE_POINTS = 4
 MIN_SIDE_POINTS = 2
 MIN_SPACING = 1e-6
+SIDE_ENDPOINT_TOLERANCE = 1e-3
 MAX_OUTPUT_SIDE = 20000
 MAX_OUTPUT_PIXELS = 80_000_000
 DEFAULT_STRIP_ROWS = 256
@@ -77,12 +80,48 @@ def _as_points(points: Sequence[Sequence[float]], name: str, minimum: int) -> np
     return arr
 
 
-def _check_monotonic(points: np.ndarray, axis: int, name: str) -> None:
-    values = points[:, axis]
-    if np.any(np.diff(values) <= 0.0):
-        raise DewarpError(f"{name}: coordinates must be strictly increasing along axis {axis}")
-    if np.any(np.diff(values) < MIN_SPACING):
+def _check_monotonic_along_chord(points: np.ndarray, name: str) -> None:
+    """Require strict forward progress when projected onto the edge's chord direction.
+
+    This replaces an axis-aligned check so a page rotated past 45 degrees (where an edge is not
+    monotonic in x or y) is still accepted. The 1e-6 duplicate guard is kept: the projected
+    spacing between consecutive points must be at least ``MIN_SPACING`` normalized.
+    """
+    chord = points[-1] - points[0]
+    length = float(np.linalg.norm(chord))
+    if length < MIN_SPACING:
+        raise DewarpError(f"{name}: first and last points coincide")
+    direction = chord / length
+    projected = points @ direction
+    deltas = np.diff(projected)
+    if np.any(deltas <= 0.0):
+        raise DewarpError(f"{name}: points must advance strictly along the edge chord direction")
+    if np.any(deltas < MIN_SPACING):
         raise DewarpError(f"{name}: consecutive points are closer than {MIN_SPACING} normalized")
+
+
+def _snap_side(
+    side: np.ndarray, first_corner: np.ndarray, last_corner: np.ndarray, name: str
+) -> np.ndarray:
+    """Snap a supplied side's endpoints to the shared corners, but never silently move them.
+
+    A side endpoint more than ``SIDE_ENDPOINT_TOLERANCE`` (normalized) from its matching corner is
+    a contour-consistency error, not a rounding difference, so it is rejected.
+    """
+    snapped = np.array(side, copy=True)
+    for value, corner, label in (
+        (snapped[0], first_corner, "first"),
+        (snapped[-1], last_corner, "last"),
+    ):
+        distance = float(np.linalg.norm(value - corner))
+        if distance > SIDE_ENDPOINT_TOLERANCE:
+            raise DewarpError(
+                f"{name}: {label} endpoint is {distance:.3g} from its corner "
+                f"(tolerance {SIDE_ENDPOINT_TOLERANCE})"
+            )
+    snapped[0] = first_corner
+    snapped[-1] = last_corner
+    return snapped
 
 
 class Contour:
@@ -102,22 +141,18 @@ class Contour:
     ) -> None:
         top_arr = _as_points(top, "top", MIN_EDGE_POINTS)
         bottom_arr = _as_points(bottom, "bottom", MIN_EDGE_POINTS)
-        _check_monotonic(top_arr, 0, "top")
-        _check_monotonic(bottom_arr, 0, "bottom")
+        _check_monotonic_along_chord(top_arr, "top")
+        _check_monotonic_along_chord(bottom_arr, "bottom")
 
         left_arr = None if left is None else _as_points(left, "left", MIN_SIDE_POINTS)
         right_arr = None if right is None else _as_points(right, "right", MIN_SIDE_POINTS)
 
         if left_arr is not None:
-            left_arr = left_arr.copy()
-            left_arr[0] = top_arr[0]
-            left_arr[-1] = bottom_arr[0]
-            _check_monotonic(left_arr, 1, "left")
+            left_arr = _snap_side(left_arr, top_arr[0], bottom_arr[0], "left")
+            _check_monotonic_along_chord(left_arr, "left")
         if right_arr is not None:
-            right_arr = right_arr.copy()
-            right_arr[0] = top_arr[-1]
-            right_arr[-1] = bottom_arr[-1]
-            _check_monotonic(right_arr, 1, "right")
+            right_arr = _snap_side(right_arr, top_arr[-1], bottom_arr[-1], "right")
+            _check_monotonic_along_chord(right_arr, "right")
 
         self.top = top_arr
         self.bottom = bottom_arr
@@ -332,10 +367,34 @@ class DewarpMap:
             target_dpi,
         )
         self._mesh: np.ndarray | None = None
+        self._min_cell_area_ratio = 0.0
+        self._check_coarse_mesh()
 
     @property
     def output_size(self) -> OutputSize:
         return self._output
+
+    @property
+    def min_cell_area_ratio(self) -> float:
+        """Minimum coarse-cell area divided by the mean cell area (ADR 005 amendment C1)."""
+        return self._min_cell_area_ratio
+
+    def _check_coarse_mesh(self) -> None:
+        """Reject fold-overs: every coarse cell must keep the same (positive) orientation."""
+        mesh = self.coarse_mesh()
+        a = mesh[:-1, :-1]
+        b = mesh[:-1, 1:]
+        c = mesh[1:, 1:]
+        d = mesh[1:, :-1]
+        area = 0.5 * (
+            a[..., 0] * b[..., 1] - b[..., 0] * a[..., 1]
+            + b[..., 0] * c[..., 1] - c[..., 0] * b[..., 1]
+            + c[..., 0] * d[..., 1] - d[..., 0] * c[..., 1]
+            + d[..., 0] * a[..., 1] - a[..., 0] * d[..., 1]
+        )
+        if not np.all(np.isfinite(area)) or float(area.min()) <= 0.0:
+            raise DewarpError("coarse mesh folds over: a cell has non-positive signed area")
+        self._min_cell_area_ratio = float(area.min() / area.mean())
 
     @property
     def ruled_only(self) -> bool:
@@ -371,7 +430,7 @@ class DewarpMap:
         return patch - corners
 
     def coarse_mesh(self) -> np.ndarray:
-        """40x56 node positions in image pixels, shape (COARSE_ROWS, COARSE_COLS, 2)."""
+        """80x112 node positions in image pixels, shape (COARSE_ROWS, COARSE_COLS, 2)."""
         if self._mesh is None:
             u = np.linspace(0.0, 1.0, COARSE_COLS)
             v = np.linspace(0.0, 1.0, COARSE_ROWS)
@@ -380,37 +439,76 @@ class DewarpMap:
         return self._mesh
 
     def invert(
-        self, points: np.ndarray, iterations: int = 20
+        self,
+        points: np.ndarray,
+        iterations: int = 20,
+        initial_uv: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Image pixels -> (u, v) by Newton iteration. Returns (uv, residual_px)."""
+        """Image pixels -> (u, v) by Newton iteration. Returns (uv, residual_px).
+
+        ``initial_uv`` (optional, shape ``(N, 2)``) seeds the iteration when the caller already
+        knows an approximate page coordinate, e.g. the GT mesh grid used by the A1 fidelity
+        metric. Omitting it keeps the nearest-coarse-node search used by the straightness path.
+        """
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 2)
         if pts.shape[0] == 0:
             return np.zeros((0, 2)), np.zeros((0,))
 
-        mesh = self.coarse_mesh().reshape(-1, 2)
-        u_grid = np.tile(np.linspace(0.0, 1.0, COARSE_COLS), COARSE_ROWS)
-        v_grid = np.repeat(np.linspace(0.0, 1.0, COARSE_ROWS), COARSE_COLS)
+        if initial_uv is not None:
+            u = np.asarray(initial_uv, dtype=np.float64).reshape(-1, 2)[:, 0].copy()
+            v = np.asarray(initial_uv, dtype=np.float64).reshape(-1, 2)[:, 1].copy()
+            if u.shape[0] != pts.shape[0]:
+                raise DewarpError("initial_uv must have one (u, v) per point")
+            u = np.clip(u, 0.0, 1.0)
+            v = np.clip(v, 0.0, 1.0)
+        else:
+            mesh = self.coarse_mesh().reshape(-1, 2)
+            u_grid = np.tile(np.linspace(0.0, 1.0, COARSE_COLS), COARSE_ROWS)
+            v_grid = np.repeat(np.linspace(0.0, 1.0, COARSE_ROWS), COARSE_COLS)
 
-        d2 = ((pts[:, None, :] - mesh[None, :, :]) ** 2).sum(axis=2)
-        nearest = np.argmin(d2, axis=1)
-        u = u_grid[nearest].copy()
-        v = v_grid[nearest].copy()
+            d2 = ((pts[:, None, :] - mesh[None, :, :]) ** 2).sum(axis=2)
+            nearest = np.argmin(d2, axis=1)
+            u = u_grid[nearest].copy()
+            v = v_grid[nearest].copy()
 
         h = 1e-6
+        # Same 20-iteration cap. Converged points are dropped from the active set: further
+        # iterations only reproduce the same (u, v), while boundary points that cannot converge
+        # keep their full budget. This keeps the 200-sample x 2 maps x 4,225-point evaluation
+        # practical without changing the converged result. The final residual is computed for
+        # every point after the loop.
+        active = np.ones(pts.shape[0], dtype=bool)
         for _ in range(iterations):
-            p = self.eval(u, v)
-            rx = p[:, 0] - pts[:, 0]
-            ry = p[:, 1] - pts[:, 1]
+            index = np.nonzero(active)[0]
+            if index.size == 0:
+                break
+            u_active = u[index]
+            v_active = v[index]
+            p = self.eval(u_active, v_active)
+            rx = p[:, 0] - pts[index, 0]
+            ry = p[:, 1] - pts[index, 1]
+            converged = np.hypot(rx, ry) < 1e-9
+            if np.any(converged):
+                active[index[converged]] = False
+            keep = ~converged
+            if not np.any(keep):
+                continue
+            index = index[keep]
+            u_active = u_active[keep]
+            v_active = v_active[keep]
+            rx = rx[keep]
+            ry = ry[keep]
+
             # One-sided differences on the clamped boundary: evaluating u+h at u=1 would clamp
             # back to u and produce a zero derivative, which strands Newton on the edge.
-            u_plus = np.minimum(u + h, 1.0)
-            u_minus = np.maximum(u - h, 0.0)
-            v_plus = np.minimum(v + h, 1.0)
-            v_minus = np.maximum(v - h, 0.0)
-            pu = self.eval(u_plus, v)
-            pum = self.eval(u_minus, v)
-            pv = self.eval(u, v_plus)
-            pvm = self.eval(u, v_minus)
+            u_plus = np.minimum(u_active + h, 1.0)
+            u_minus = np.maximum(u_active - h, 0.0)
+            v_plus = np.minimum(v_active + h, 1.0)
+            v_minus = np.maximum(v_active - h, 0.0)
+            pu = self.eval(u_plus, v_active)
+            pum = self.eval(u_minus, v_active)
+            pv = self.eval(u_active, v_plus)
+            pvm = self.eval(u_active, v_minus)
             ax = (pu[:, 0] - pum[:, 0]) / (u_plus - u_minus)
             ay = (pu[:, 1] - pum[:, 1]) / (u_plus - u_minus)
             bx = (pv[:, 0] - pvm[:, 0]) / (v_plus - v_minus)
@@ -421,8 +519,8 @@ class DewarpMap:
             dv = (-ax * ry + ay * rx) / det
             step = np.hypot(du, dv)
             factor = np.minimum(1.0, 0.1 / np.maximum(step, 1e-12))
-            u = np.clip(u + du * factor, 0.0, 1.0)
-            v = np.clip(v + dv * factor, 0.0, 1.0)
+            u[index] = np.clip(u_active + du * factor, 0.0, 1.0)
+            v[index] = np.clip(v_active + dv * factor, 0.0, 1.0)
 
         p = self.eval(u, v)
         residual = np.hypot(p[:, 0] - pts[:, 0], p[:, 1] - pts[:, 1])
@@ -448,26 +546,11 @@ class DewarpMap:
             )
 
         out_w, out_h = self._output.width, self._output.height
-        mesh = self.coarse_mesh()
         output = np.empty((out_h, out_w, 3), dtype=np.uint8)
-
-        gx = np.arange(out_w, dtype=np.float64) / (out_w - 1) * (COARSE_COLS - 1)
-        x0 = np.minimum(np.floor(gx).astype(np.int64), COARSE_COLS - 2)
-        tx = (gx - x0)[None, :]
 
         for y0 in range(0, out_h, strip_rows):
             y1 = min(out_h, y0 + strip_rows)
-            gy = np.arange(y0, y1, dtype=np.float64) / (out_h - 1) * (COARSE_ROWS - 1)
-            yy0 = np.minimum(np.floor(gy).astype(np.int64), COARSE_ROWS - 2)
-            ty = (gy - yy0)[:, None]
-
-            m00 = mesh[yy0][:, x0]
-            m10 = mesh[yy0][:, x0 + 1]
-            m01 = mesh[yy0 + 1][:, x0]
-            m11 = mesh[yy0 + 1][:, x0 + 1]
-            top = m00 * (1.0 - tx)[..., None] + m10 * tx[..., None]
-            bottom = m01 * (1.0 - tx)[..., None] + m11 * tx[..., None]
-            per_pixel = top * (1.0 - ty)[..., None] + bottom * ty[..., None]
+            per_pixel = self.per_pixel_strip_map(y0, y1)
 
             strip = cv2.remap(
                 source_bgr,
@@ -478,6 +561,33 @@ class DewarpMap:
             )
             output[y0:y1] = strip
         return output
+
+    def per_pixel_strip_map(self, y0: int, y1: int) -> np.ndarray:
+        """Bilinear interpolation of the coarse mesh for output rows ``[y0, y1)``.
+
+        This is the exact per-pixel map the strip renderer feeds to ``cv2.remap``. Exposed so the
+        B1 measurement compares that map with :meth:`eval`, rather than a re-implementation.
+        """
+        out_w, out_h = self._output.width, self._output.height
+        if not (0 <= y0 < y1 <= out_h):
+            raise DewarpError(f"strip rows [{y0}, {y1}) are outside the output image")
+        mesh = self.coarse_mesh()
+
+        gx = np.arange(out_w, dtype=np.float64) / (out_w - 1) * (COARSE_COLS - 1)
+        x0 = np.minimum(np.floor(gx).astype(np.int64), COARSE_COLS - 2)
+        tx = (gx - x0)[None, :]
+
+        gy = np.arange(y0, y1, dtype=np.float64) / (out_h - 1) * (COARSE_ROWS - 1)
+        yy0 = np.minimum(np.floor(gy).astype(np.int64), COARSE_ROWS - 2)
+        ty = (gy - yy0)[:, None]
+
+        m00 = mesh[yy0][:, x0]
+        m10 = mesh[yy0][:, x0 + 1]
+        m01 = mesh[yy0 + 1][:, x0]
+        m11 = mesh[yy0 + 1][:, x0 + 1]
+        top = m00 * (1.0 - tx)[..., None] + m10 * tx[..., None]
+        bottom = m01 * (1.0 - tx)[..., None] + m11 * tx[..., None]
+        return top * (1.0 - ty)[..., None] + bottom * ty[..., None]
 
 
 def build_map(
