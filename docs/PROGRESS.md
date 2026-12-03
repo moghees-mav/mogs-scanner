@@ -375,3 +375,78 @@ Open issues / questions:
 4. Dataset generation is CPU-bound (~8-12 min for 200 images); CI timeout is 30 minutes.
 
 Human checklist: `docs/HUMAN_QUEUE.md` -> "T-03" (1 item: CI job).
+
+---
+
+## T-03 follow-up — CI hash split  (branch: `slice/T-03-synthetic-generator`, commit: d6e41e8)
+
+Status: **DONE** (local; the CI re-run is queued behind the push)
+
+Trigger: the first CI run failed the `synthgen` job at "Generate dataset and verify content hash"
+on both the push and the pull request. Generation completed all 200 samples in 169.7 s, the config
+SHA-256 matched, and only the exact dataset hash differed — exit code 1, no crash, no missing font,
+no dependency or timeout error:
+
+```
+expected 'b8a43a12f4872442bda5b9f83163f95b4d28baf1c830fd0882318d080c97a479'
+got      '19df8617782c670fc74b5a03b085766547ab4829df4dd1cb08985c42636729c8'
+```
+
+Diagnosis: the exact hash includes raw RGB pixels and was pinned on Windows. FreeType glyph
+rasterisation, OpenCV SIMD paths, and last-bit float differences make pixels platform-specific; the
+ground-truth geometry was already quantised (contour 1e-6, mesh 1e-4, sampling 1/64 px), so nothing
+in the generator crashed or timed out.
+
+Changed:
+- `tools/synthgen/hashing.py` — added `sample_platform_sha256` / `platform_dataset_sha256`
+  (config SHA-256 + contour + mesh, each coordinate formatted to 6 decimals, `-0.0` normalised).
+  The exact hash is unchanged.
+- `tools/synthgen/generate.py` — `--per-tier`, `--check-platform-hash`, `--write-platform-hash`;
+  the manifest records a per-sample and an aggregate platform digest.
+- `tools/synthgen/check_determinism.py` (new) — renders 4 samples per tier twice on the same
+  runner and requires identical exact hashes and PNG bytes.
+- `tools/synthgen/expected_platform.json` (new) — committed CI pin
+  `8a7b4796aea36c5d9e6c11d72ac453409868eb0612587474c012e9138356e7f7`.
+- `tools/synthgen/tests/test_synthgen.py` — 4 new tests (below-precision noise ignored, real edits
+  detected, `-0.0`/dtype invariance, aggregate sensitivity).
+- `.github/workflows/ci.yml` — the `synthgen` job now runs `--check-platform-hash` plus the
+  determinism probe; the exact-pixel pin is no longer compared in CI.
+- `tools/synthgen/README.md`, `docs/adr/004-synthetic-generator.md` (amendment) — document which
+  hash is portable and why.
+- `docs/PROGRESS.md` — this entry.
+
+AC results:
+- CI failure diagnosed from the log: **PASS** — complete 200-sample run, matching config hash, only
+  the exact aggregate hash differed.
+- Platform-independent CI check: **PASS (local)** — a fresh full 200-sample run (741.9 s) produced
+  exact `b8a43a12…a479` (unchanged Windows pin) and platform
+  `8a7b4796…e7f7`; the pin was independently re-derived from the previously verified full dataset
+  and both agree.
+- CI determinism, same runner: **PASS** — `check_determinism.py --per-tier 4` printed
+  "12 samples rendered twice, identical hashes and PNG bytes".
+- Exact pixel check kept and documented as platform-specific: **PASS** — `expected_hash.json` is
+  unchanged and `--check-hash` still fails on any real pixel change.
+- Unit tests: **PASS** — 10/10 in 13.085 s (6 existing + 4 new).
+- Baseline numbers unchanged: **PASS** — no change to `render.py`, `warp.py`, `config.py`,
+  `metrics.py`, `harness.py`, `configs/dataset.json`, or `expected_hash.json`.
+
+Gates: Python tests OK (10) | determinism OK (12 samples × 2) | full generator run OK (200 samples,
+both pins reproduced) | Gradle `test` OK (1 JVM test, 201 tasks up-to-date) | `assembleDebug`/lint
+not re-run (no Android or native source touched)
+
+Stubs added: none.
+
+Decisions/ADRs: ADR 004 amendment — CI checks the platform-independent contour/mesh hash; the exact
+RGB pin stays local and platform-specific. This follows the human's preferred approach; no
+alternative design was needed.
+
+Open issues / questions:
+1. **The CI re-run is the final proof** that the platform pin matches on Ubuntu; it needs the push
+   (escalated approval in this session).
+2. CI still renders all 200 images (~170 s there) because the baseline metrics need them; only the
+   hash comparison changed.
+
+Human checklist: re-run the `synthgen` job after the push; expect
+"platform hash check: OK (contour + mesh match tools/synthgen/expected_platform.json)",
+"determinism check: OK (12 samples rendered twice, identical hashes and PNG bytes)", and the same
+baseline table. Stop if either line is missing.
