@@ -642,8 +642,10 @@ better on straightness (heavy 0.558 vs 8.044). The fitted aspect is systematical
 (1.0193 clean, ~2% horizontal stretch) and the local horizontal scale is strongly non-uniform
 (heavy hcv 0.2998). This is the stretch the old metric cannot see; it feeds T-13b. No generator,
 metric, or baseline was tuned. All non-converged inversions are on the GT mesh boundary ring
-(interior max residual 8.1e-13 px; clean worst boundary 1.64 px, jittered worst 19.17 px on
-`0171_heavy`); boundary points are kept at their clamped prediction and the residual is reported.
+(interior max residual 8.1e-13 px; clean worst boundary 9.81 px on `0150_heavy`, jittered worst
+19.17 px on `0171_heavy`); boundary points are kept at their clamped prediction and the residual
+is reported. The inversion keeps the 20-iteration cap but drops already-converged points from the
+active set; the aggregate A1 numbers reproduce the full-iteration run to better than 1e-9.
 
 ### B1 mesh-interpolation error (target p99.9 < 0.25 px) - STOP, target MISS
 

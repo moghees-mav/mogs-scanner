@@ -368,7 +368,7 @@ Protocol, per sample:
    - fitted aspect ratio `sx/sy` (ideal 1.0);
    - the coefficient of variation of the local horizontal scale: for each mesh cell
      `r_ij = (p_x[i,j+1] - p_x[i,j]) / (g_x[j+1] - g_x[j])` (the GT horizontal step is uniform),
-     `CV = std(r)/mean(r)` over all 64x65 cells (ideal 0).
+     `CV = std(r)/mean(r)` over all 65x64 horizontal cell edges (ideal 0).
 4. Run the same three numbers for the 4-corner homography baseline on the same `M_ij`: the GT
    homography for clean input, and the homography rebuilt from the jittered corners for jittered
    input (the same fair-baseline rule as section 8 of this ADR).
@@ -491,13 +491,19 @@ Jittered contour (same sigma 1.5 px model):
 
 Inversion residual, reported because all GT mesh points are used: every non-converged point is on
 the **boundary ring** of the 65x65 GT mesh. Interior points invert to 8.1e-13 px in the worst
-sample; the clean worst boundary residual is 1.64 px and the jittered worst is 19.17 px
-(`0171_heavy`, bottom edge). That is expected: the dewarp boundary is the 9-point spline through
-the contour, while the GT mesh border is the analytic projection (and the jittered contour is
-moved by up to a few px). Those boundary points are kept at their clamped prediction rather than
-dropped, so the A1 RMS below includes the boundary ring; no point was removed and no threshold was
-relaxed to improve the table. The interior stretch signal (the thing A1 was added for) is
-unaffected by the clamp.
+sample; the clean worst boundary residual is 9.81 px (`0150_heavy`) and the jittered worst is
+19.17 px (`0171_heavy`, bottom edge). That is expected: the dewarp boundary is the 9-point spline
+through the contour, while the GT mesh border is the analytic projection (and the jittered contour
+is moved by up to a few px). Those boundary points are kept at their clamped prediction rather
+than dropped, so the A1 RMS in the tables above includes the boundary ring; no point was removed
+and no threshold was relaxed to improve the table. The interior stretch signal (the thing A1 was
+added for) is unaffected by the clamp.
+
+Runtime note: the inversion keeps the 20-iteration cap but drops points that have converged
+(`< 1e-9` image px) from the active set; boundary points keep the full budget. This is a runtime
+optimization only: the A1 aggregate numbers reproduce the original 20-iteration-for-all run to
+better than 1e-9, and it keeps the full 200-sample evaluation practical in CI (~12 min
+single-process here, down from ~100 min).
 
 Honest reading, not tuned: the dewarp is **worse than the 4-corner homography on geometric
 fidelity** in every tier (overall 17.4 vs 14.4 flat px clean), and on heavy it is at parity

@@ -470,20 +470,43 @@ class DewarpMap:
             v = v_grid[nearest].copy()
 
         h = 1e-6
+        # Same 20-iteration cap. Converged points are dropped from the active set: further
+        # iterations only reproduce the same (u, v), while boundary points that cannot converge
+        # keep their full budget. This keeps the 200-sample x 2 maps x 4,225-point evaluation
+        # practical without changing the converged result. The final residual is computed for
+        # every point after the loop.
+        active = np.ones(pts.shape[0], dtype=bool)
         for _ in range(iterations):
-            p = self.eval(u, v)
-            rx = p[:, 0] - pts[:, 0]
-            ry = p[:, 1] - pts[:, 1]
+            index = np.nonzero(active)[0]
+            if index.size == 0:
+                break
+            u_active = u[index]
+            v_active = v[index]
+            p = self.eval(u_active, v_active)
+            rx = p[:, 0] - pts[index, 0]
+            ry = p[:, 1] - pts[index, 1]
+            converged = np.hypot(rx, ry) < 1e-9
+            if np.any(converged):
+                active[index[converged]] = False
+            keep = ~converged
+            if not np.any(keep):
+                continue
+            index = index[keep]
+            u_active = u_active[keep]
+            v_active = v_active[keep]
+            rx = rx[keep]
+            ry = ry[keep]
+
             # One-sided differences on the clamped boundary: evaluating u+h at u=1 would clamp
             # back to u and produce a zero derivative, which strands Newton on the edge.
-            u_plus = np.minimum(u + h, 1.0)
-            u_minus = np.maximum(u - h, 0.0)
-            v_plus = np.minimum(v + h, 1.0)
-            v_minus = np.maximum(v - h, 0.0)
-            pu = self.eval(u_plus, v)
-            pum = self.eval(u_minus, v)
-            pv = self.eval(u, v_plus)
-            pvm = self.eval(u, v_minus)
+            u_plus = np.minimum(u_active + h, 1.0)
+            u_minus = np.maximum(u_active - h, 0.0)
+            v_plus = np.minimum(v_active + h, 1.0)
+            v_minus = np.maximum(v_active - h, 0.0)
+            pu = self.eval(u_plus, v_active)
+            pum = self.eval(u_minus, v_active)
+            pv = self.eval(u_active, v_plus)
+            pvm = self.eval(u_active, v_minus)
             ax = (pu[:, 0] - pum[:, 0]) / (u_plus - u_minus)
             ay = (pu[:, 1] - pum[:, 1]) / (u_plus - u_minus)
             bx = (pv[:, 0] - pvm[:, 0]) / (v_plus - v_minus)
@@ -494,8 +517,8 @@ class DewarpMap:
             dv = (-ax * ry + ay * rx) / det
             step = np.hypot(du, dv)
             factor = np.minimum(1.0, 0.1 / np.maximum(step, 1e-12))
-            u = np.clip(u + du * factor, 0.0, 1.0)
-            v = np.clip(v + dv * factor, 0.0, 1.0)
+            u[index] = np.clip(u_active + du * factor, 0.0, 1.0)
+            v[index] = np.clip(v_active + dv * factor, 0.0, 1.0)
 
         p = self.eval(u, v)
         residual = np.hypot(p[:, 0] - pts[:, 0], p[:, 1] - pts[:, 1])
