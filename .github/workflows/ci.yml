@@ -114,6 +114,10 @@ jobs:
       - name: Generator unit tests
         run: python -m unittest discover -s tools/synthgen/tests -v
 
+      # T-04: reference dewarp tests + per-tier evaluation against the homography baseline.
+      - name: Dewarp reference unit tests
+        run: python -m unittest discover -s tools/dewarp_ref/tests -v
+
       - name: Generate dataset and verify platform-independent hash
         run: |
           python tools/synthgen/generate.py \
@@ -129,3 +133,12 @@ jobs:
           python tools/synthgen/harness.py \
             --data tools/synthgen/out/dataset \
             --json tools/synthgen/out/baseline.json
+
+      # Reference dewarp over all 200 samples, clean and jittered contours (ADR 005 section 8).
+      # Prints the comparison table; a failure here means the reference crashed or could not
+      # invert a GT text line, which must fail the job rather than be skipped.
+      - name: Evaluate dewarp against the homography baseline
+        run: |
+          python tools/dewarp_ref/evaluate_dewarp.py \
+            --data tools/synthgen/out/dataset \
+            --json tools/synthgen/out/dewarp_ref/eval.json

@@ -39,3 +39,7 @@ APP_NAME.txt
 /tools/synthgen/pip.log
 __pycache__/
 *.pyc
+
+# Real photos for manual evaluation only (spec T-03/T-04). Never committed, never read by CI or
+# by the synthetic evaluation. T-04 adds this entry; the files predate the slice.
+/testdata/real/

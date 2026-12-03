@@ -85,7 +85,9 @@ endfunction()
 
 add_library(mogs_imaging SHARED
     mogs_jni.cpp
+    dewarp_jni.cpp
     mat_holder.cpp
+    mogs/dewarp.cpp
 )
 
 set(MOGS_OPENCV_MODULES core imgproc imgcodecs)
@@ -100,6 +102,35 @@ target_link_options(mogs_imaging PRIVATE
 )
 
 if(MOGS_BUILD_SANITIZER_TESTS)
+    # T-04 dewarp benchmark and its ASan build. These are test executables, not packaged in the
+    # APK. Run on the emulator:
+    #   adb push ...; adb shell "cd /data/local/tmp/mogs-dewarp && ./mogs_dewarp_bench full"
+    add_executable(mogs_dewarp_bench
+        tests/dewarp_bench.cpp
+        mogs/dewarp.cpp
+    )
+    mogs_use_opencv(mogs_dewarp_bench)
+    target_include_directories(mogs_dewarp_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(mogs_dewarp_bench PRIVATE -Wall -Wextra -Werror)
+    target_link_options(mogs_dewarp_bench PRIVATE -Wl,-z,max-page-size=16384)
+
+    add_executable(mogs_dewarp_bench_asan
+        tests/dewarp_bench.cpp
+        mogs/dewarp.cpp
+    )
+    mogs_use_opencv(mogs_dewarp_bench_asan)
+    target_include_directories(mogs_dewarp_bench_asan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(mogs_dewarp_bench_asan PRIVATE
+        -Wall -Wextra -Werror
+        -fsanitize=address
+        -fno-omit-frame-pointer
+        -g
+    )
+    target_link_options(mogs_dewarp_bench_asan PRIVATE
+        -fsanitize=address
+        -Wl,-z,max-page-size=16384
+    )
+
     add_executable(mogs_mat_leak_test_asan
         tests/mat_leak_test.cpp
         mat_holder.cpp
