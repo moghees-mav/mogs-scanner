@@ -166,7 +166,7 @@ Open issues / questions:
 
 Human checklist: `docs/HUMAN_QUEUE.md` → "T-02a" (3 items).
 
-## T-02b Trimmed static OpenCV  (branch: `slice/T-02b-opencv`, commit: <sha>)
+## T-02b Trimmed static OpenCV  (branch: `slice/T-02b-opencv`, commit: 60e41e8)
 
 Status: **DONE-PENDING-HUMAN** (CI run + release-ABI approval are human items)
 
@@ -284,6 +284,10 @@ Open issues / questions:
    any shipped call site, so a defect inside them would not be caught by this slice's tests.
 5. CMake 4.1.2 needed no `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the flag remains available as
    `--policy-minimum` if a future bump reintroduces the error (ADR 003).
+6. **Not verified:** the `FATAL_ERROR` guard for a checkout with no OpenCV artifacts. Two attempts
+   to exercise it (by hiding the artifacts) stalled for minutes inside CMake's compiler detection
+   on this host and were abandoned. The path is a plain `if(NOT IS_DIRECTORY …) message(FATAL_ERROR)`
+   and `python tools/build_opencv.py --check` does cover the same condition for CI.
 
 Human checklist: `docs/HUMAN_QUEUE.md` → "T-02b" (4 items, incl. the ABI approval).
 

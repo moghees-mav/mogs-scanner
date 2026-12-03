@@ -28,7 +28,7 @@ Format:
    device or emulator (`getconf PAGE_SIZE` = `16384`).
    Expected: both `NativeImagingTest` cases pass and logcat has no `dlopen`/`UnsatisfiedLinkError`.
 
-## T-02b — commit <sha> — Status: OPEN
+## T-02b — commit 60e41e8 — Status: OPEN
 
 1. **Approval needed — release ABI coverage (blocking merge).** ADR 003 narrows `:core:imaging`'s
    **release** `abiFilters` from four ABIs (ADR 002) to `arm64-v8a` + `x86_64`, because the
