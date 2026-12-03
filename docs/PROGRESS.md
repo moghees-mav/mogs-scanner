@@ -533,7 +533,9 @@ AC results:
   `heavy_clean`, `moderate_jitter`, `heavy_jitter`): PASS — 10/10 instrumented tests. Map maximum
   absolute difference **2.6e-5 px** (limit 1e-3); output image mean absolute difference
   **<= 8.6e-5 grey levels**, p99.9 = **0**, fraction above 8 = **0** (limits 1.0 / 8 / 0.05%).
-- **Required native unit tests (written before the implementation)**: PASS —
+- **Required native unit tests**: PASS — the same assertions were green in the Python reference
+  before the C++ port, then ported to the instrumented suite (the Android tests were written
+  against the finished JNI surface, not before it; recorded here rather than claimed otherwise):
   `boundaryArcLengthSpacingIsUniformWithinOnePercent` (all four edges, <1%),
   `flatUndistortedPageIsReturnedUnchanged` (max 1 grey level, 181x221 exact crop),
   `straightSidePointsGiveTheSameMapAsRuledOnlyMode`, `rejectsFewerThanFourTopOrBottomPoints`,
