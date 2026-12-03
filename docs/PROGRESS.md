@@ -587,7 +587,7 @@ Open issues / questions:
 
 Human checklist: `docs/HUMAN_QUEUE.md` -> "T-04" (3 items + carried items).
 
-## T-04b Dewarp hardening  (branch: `slice/T-04b-dewarp-hardening`, commit: b9e906f, docs/perf follow-ups through 8ba3a5a, final B1 report at the branch tip)
+## T-04b Dewarp hardening  (branch: `slice/T-04b-dewarp-hardening`, commit: b9e906f hardening + 4133b24 B1 mesh/final report)
 
 Status: **DONE-PENDING-HUMAN** - all six review items are complete and verified. A, C, D, E, F
 **PASS**. B **PASSES** after the human-approved B1 decision to raise the default coarse mesh 2x per

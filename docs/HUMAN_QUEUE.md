@@ -91,7 +91,7 @@ Format:
 4. **Carried from T-02a/T-02b (unchanged by T-04)**: HWASan run on arm64, and the 16 KB runtime
    check (`getconf PAGE_SIZE` = 16384) on a 16 KB-page device.
 
-## T-04b — commit b9e906f + B1 mesh commit on `slice/T-04b-dewarp-hardening` — Status: OPEN
+## T-04b — commit b9e906f (hardening) + 4133b24 (B1 mesh) — Status: OPEN
 
 1. **CI**: push the branch and open the `synthetic generator and metrics harness` job.
    Expected: `Dewarp reference unit tests` reports **36 tests OK**; the B1 step prints
