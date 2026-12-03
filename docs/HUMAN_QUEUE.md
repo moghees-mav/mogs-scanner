@@ -47,6 +47,17 @@ Format:
 4. **Carried over from T-02a, still open**: HWASan (arm64) run, and the 16 KB *runtime* check on a
    16 KB page-size device. T-02b does not change those; they are unchanged items 2 and 3 above.
 
+## T-03 — commit 685c542 — Status: OPEN
+
+1. **CI**: push `slice/T-03-synthetic-generator` and open the workflow run for it.
+   Expected: the new `synthetic generator and metrics harness` job is green; `Generator unit tests`
+   reports 6 OK, `Generate dataset and verify content hash` prints
+   `hash check: OK (dataset matches tools/synthgen/expected_hash.json)` with
+   `dataset sha256: b8a43a12f4872442bda5b9f83163f95b4d28baf1c830fd0882318d080c97a479`, and
+   `Print 4-corner baseline metrics` prints the mild/moderate/heavy table (heavy straightness
+   ~8.0 px). If the hash differs, the job fails: that is the cross-platform font-rendering risk
+   recorded in ADR 004, not a silent pass.
+
 ## Release gates — Status: OPEN
 
 1. **32-bit `armeabi-v7a` support (T-02b).** Before public release, decide on 32-bit
