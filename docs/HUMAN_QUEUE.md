@@ -28,6 +28,31 @@ Format:
    device or emulator (`getconf PAGE_SIZE` = `16384`).
    Expected: both `NativeImagingTest` cases pass and logcat has no `dlopen`/`UnsatisfiedLinkError`.
 
+## T-02b — commit 60e41e8 — Status: OPEN
+
+1. **Approval needed — release ABI coverage (blocking merge).** ADR 003 narrows `:core:imaging`'s
+   **release** `abiFilters` from four ABIs (ADR 002) to `arm64-v8a` + `x86_64`, because the
+   trimmed OpenCV build covers only those two and a 32-bit ABI cannot link a library that does not
+   exist for it.
+   Expected: you either accept it (release APK covers 64-bit devices) or direct the alternative
+   (build OpenCV for all four ABIs first).
+2. **CI**: push `slice/T-02b-opencv` and open the workflow run for it.
+   Expected on the **first** run: `Build static OpenCV (cache miss only)` executes and succeeds
+   (~tens of minutes), `Verify static OpenCV artifacts` prints
+   `OK: 14 artifacts present for arm64-v8a, x86_64`, and `Build and test` plus `Check 16 KB
+   alignment` are green.
+3. **CI cache hit**: re-run the workflow (or push a follow-up commit).
+   Expected: `Build static OpenCV (cache miss only)` is **skipped** and the cache restores
+   `third_party/opencv-android`, so the run is fast.
+4. **Carried over from T-02a, still open**: HWASan (arm64) run, and the 16 KB *runtime* check on a
+   16 KB page-size device. T-02b does not change those; they are unchanged items 2 and 3 above.
+
+## Release gates — Status: OPEN
+
+1. **32-bit `armeabi-v7a` support (T-02b).** Before public release, decide on 32-bit
+   `armeabi-v7a` support (target market includes low-end devices). If kept, build OpenCV for
+   `armeabi-v7a` and re-enable it in release `abiFilters`.
+
 ## Cleared
 
 - **T-01** (commit `ea83dab`): remote created; CI green on `41f587e`; app launched on an emulator and

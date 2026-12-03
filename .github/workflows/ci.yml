@@ -40,6 +40,30 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "ndk;30.0.16248370" "cmake;4.1.2"
 
+      # T-02b: the trimmed static OpenCV build takes tens of minutes, so restore it from cache.
+      # The key is the pinned OpenCV version plus a hash of the build script, so any change to
+      # the version, the module list, or the flags produces a fresh build.
+      - name: Resolve pinned OpenCV version
+        id: opencv
+        run: echo "version=$(python3 tools/build_opencv.py --version)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore static OpenCV
+        id: opencv-cache
+        uses: actions/cache@v4
+        with:
+          path: third_party/opencv-android
+          key: opencv-${{ steps.opencv.outputs.version }}-${{ hashFiles('tools/build_opencv.py') }}
+
+      - name: Build static OpenCV (cache miss only)
+        if: steps.opencv-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 tools/build_opencv.py \
+            --abi arm64-v8a,x86_64 \
+            --build-dir "$RUNNER_TEMP/opencv-build"
+
+      - name: Verify static OpenCV artifacts
+        run: python3 tools/build_opencv.py --check --abi arm64-v8a,x86_64
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 

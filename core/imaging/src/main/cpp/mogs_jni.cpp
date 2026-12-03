@@ -1,6 +1,9 @@
 #include <jni.h>
 
 #include <exception>
+#include <string>
+
+#include <opencv2/core.hpp>
 
 #include "mogs/mat_holder.h"
 
@@ -23,4 +26,16 @@ Java_com_mogs_scanner_core_imaging_NativeImaging_nativeSmokeBuffer(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_mogs_scanner_core_imaging_NativeImaging_nativeLiveBufferCount(JNIEnv*, jobject) {
   return static_cast<jint>(mogs::MatHolder::liveAllocations());
+}
+
+// Reported by the library itself rather than the compile-time CV_VERSION macro, so the test
+// fails if the shipped .so is not actually linked against the OpenCV we built.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_mogs_scanner_core_imaging_NativeImaging_nativeOpenCvVersion(JNIEnv* env, jobject) {
+  try {
+    const std::string version = cv::getVersionString();
+    return env->NewStringUTF(version.c_str());
+  } catch (const std::exception&) {
+    return env->NewStringUTF("");
+  }
 }

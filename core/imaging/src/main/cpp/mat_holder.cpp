@@ -13,70 +13,57 @@ std::atomic<int>& liveCounter() {
   return counter;
 }
 
-std::size_t checkedSize(int width, int height, int channels) {
-  if (width <= 0 || height <= 0 || channels <= 0) {
-    throw std::invalid_argument("MatHolder dimensions must be positive");
+int checkedType(int channels) {
+  if (channels <= 0 || channels > CV_CN_MAX) {
+    throw std::invalid_argument("MatHolder channel count must be between 1 and CV_CN_MAX");
   }
-  const auto rows = static_cast<std::size_t>(height);
-  const auto columns = static_cast<std::size_t>(width);
-  const auto planes = static_cast<std::size_t>(channels);
-  if (rows > std::numeric_limits<std::size_t>::max() / columns) {
-    throw std::overflow_error("MatHolder width * height overflows");
-  }
-  const auto pixels = rows * columns;
-  if (planes > std::numeric_limits<std::size_t>::max() / pixels) {
-    throw std::overflow_error("MatHolder width * height * channels overflows");
-  }
-  return pixels * planes;
-}
-
-void releaseIfOwned(const std::unique_ptr<std::uint8_t[]>& buffer) {
-  if (buffer != nullptr) {
-    liveCounter().fetch_sub(1, std::memory_order_relaxed);
-  }
+  return CV_MAKETYPE(CV_8U, channels);
 }
 
 }  // namespace
 
-MatHolder::MatHolder(int width, int height, int channels)
-    : size_(checkedSize(width, height, channels)),
-      width_(width),
-      height_(height),
-      channels_(channels) {
-  data_ = std::make_unique<std::uint8_t[]>(size_);
+MatHolder::MatHolder(int width, int height, int channels) {
+  if (width <= 0 || height <= 0) {
+    throw std::invalid_argument("MatHolder dimensions must be positive");
+  }
+  // Reject sizes that cannot be addressed, before OpenCV is asked to allocate.
+  const auto columns = static_cast<std::size_t>(width);
+  const auto rows = static_cast<std::size_t>(height);
+  const auto planes = static_cast<std::size_t>(channels);
+  if (rows > std::numeric_limits<std::size_t>::max() / columns ||
+      planes > std::numeric_limits<std::size_t>::max() / (rows * columns)) {
+    throw std::overflow_error("MatHolder width * height * channels overflows");
+  }
+
+  mat_ = cv::Mat(height, width, checkedType(channels));
+  if (mat_.empty()) {
+    throw std::runtime_error("MatHolder could not allocate its cv::Mat");
+  }
   liveCounter().fetch_add(1, std::memory_order_relaxed);
 }
 
 MatHolder::~MatHolder() {
-  releaseIfOwned(data_);
+  if (!mat_.empty()) {
+    liveCounter().fetch_sub(1, std::memory_order_relaxed);
+  }
 }
 
-MatHolder::MatHolder(MatHolder&& other) noexcept
-    : data_(std::move(other.data_)),
-      size_(other.size_),
-      width_(other.width_),
-      height_(other.height_),
-      channels_(other.channels_) {
-  other.size_ = 0;
-  other.width_ = 0;
-  other.height_ = 0;
-  other.channels_ = 0;
+MatHolder::MatHolder(MatHolder&& other) noexcept : mat_(std::move(other.mat_)) {
+  // Ownership moved between holders, so the number of data-owning holders is unchanged.
 }
 
 MatHolder& MatHolder::operator=(MatHolder&& other) noexcept {
-  if (this == &other) {
-    return *this;
+  if (this != &other) {
+    // The target keeps ownership (of other's data) while other loses it, so the number of
+    // data-owning holders drops by exactly one when this holder previously owned data. The
+    // leak test asserts on this, and a naive "both had data, so no change" is wrong: the
+    // source always ends up empty.
+    if (!mat_.empty()) {
+      liveCounter().fetch_sub(1, std::memory_order_relaxed);
+    }
+    // Releases this holder's current buffer, if any.
+    mat_ = std::move(other.mat_);
   }
-  releaseIfOwned(data_);
-  data_ = std::move(other.data_);
-  size_ = other.size_;
-  width_ = other.width_;
-  height_ = other.height_;
-  channels_ = other.channels_;
-  other.size_ = 0;
-  other.width_ = 0;
-  other.height_ = 0;
-  other.channels_ = 0;
   return *this;
 }
 
