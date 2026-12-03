@@ -464,6 +464,17 @@ precise "why" record the review asked for.
   corrected to say that.
 - The manual editor is **T-07** (spec 6, M1); this ADR's section 9 referred to T-10. Corrected.
 
+### Protocol provenance (recorded for honesty)
+
+A1/B1 were written before the first run. Two implementation clarifications were made after the
+first A1 run and **before interpreting its numbers**: (a) boundary-ring points that cannot be
+inverted exactly are kept at their clamped prediction instead of being declared sample failures
+(dropping them would change the metric; the residual is reported), and (b) converged Newton
+points are dropped from the active set for runtime, with the aggregate numbers reproducing the
+full-iteration run to better than 1e-9. Neither changes the metric definition, the fit, or the B1
+measurement. The numbers below are the re-run after these clarifications; the pre-clarification
+aggregate table was identical at the reported precision.
+
 ### A1 measured results (200 samples, clean and jittered)
 
 Straightness is unchanged from the T-04 record (clean 0.029 / 0.150 / 0.558 / 0.247, jittered
