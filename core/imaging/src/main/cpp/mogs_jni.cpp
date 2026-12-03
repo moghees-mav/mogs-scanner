@@ -5,27 +5,40 @@
 
 #include <opencv2/core.hpp>
 
+#include "mogs/jni_util.h"
 #include "mogs/mat_holder.h"
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_mogs_scanner_core_imaging_NativeImaging_nativeAdd(JNIEnv*, jobject, jint lhs, jint rhs) {
-  return lhs + rhs;
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_com_mogs_scanner_core_imaging_NativeImaging_nativeSmokeBuffer(
-    JNIEnv*, jobject, jint width, jint height, jint channels) {
+Java_com_mogs_scanner_core_imaging_NativeImaging_nativeAdd(JNIEnv* env, jobject, jint lhs,
+                                                          jint rhs) {
   try {
-    const mogs::MatHolder holder(width, height, channels);
-    return static_cast<jint>(holder.size());
-  } catch (const std::exception&) {
-    return -1;
+    return lhs + rhs;
+  } catch (...) {
+    mogs::jni::translateCurrentException(env);
+    return 0;
   }
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_mogs_scanner_core_imaging_NativeImaging_nativeLiveBufferCount(JNIEnv*, jobject) {
-  return static_cast<jint>(mogs::MatHolder::liveAllocations());
+Java_com_mogs_scanner_core_imaging_NativeImaging_nativeSmokeBuffer(
+    JNIEnv* env, jobject, jint width, jint height, jint channels) {
+  try {
+    const mogs::MatHolder holder(width, height, channels);
+    return static_cast<jint>(holder.size());
+  } catch (...) {
+    mogs::jni::translateCurrentException(env);
+    return 0;
+  }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_mogs_scanner_core_imaging_NativeImaging_nativeLiveBufferCount(JNIEnv* env, jobject) {
+  try {
+    return static_cast<jint>(mogs::MatHolder::liveAllocations());
+  } catch (...) {
+    mogs::jni::translateCurrentException(env);
+    return 0;
+  }
 }
 
 // Reported by the library itself rather than the compile-time CV_VERSION macro, so the test
@@ -35,7 +48,8 @@ Java_com_mogs_scanner_core_imaging_NativeImaging_nativeOpenCvVersion(JNIEnv* env
   try {
     const std::string version = cv::getVersionString();
     return env->NewStringUTF(version.c_str());
-  } catch (const std::exception&) {
-    return env->NewStringUTF("");
+  } catch (...) {
+    mogs::jni::translateCurrentException(env);
+    return nullptr;
   }
 }

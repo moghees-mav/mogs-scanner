@@ -15,10 +15,17 @@ dependency.
 # unit tests
 tools/synthgen/.venv/Scripts/python.exe -m unittest discover -s tools/dewarp_ref/tests -v
 
-# per-tier straightness vs the T-03 homography baseline (clean + jittered contour)
+# per-tier straightness + the A1 geometric-fidelity metrics (clean + jittered contour)
 tools/synthgen/.venv/Scripts/python.exe tools/dewarp_ref/evaluate_dewarp.py `
   --data tools/synthgen/out/dataset `
   --json tools/synthgen/out/dewarp_ref/eval.json
+# --workers N parallelises per sample with an identical computation (needs multiprocessing,
+# so it requires a shell that can create named pipes)
+
+# B1: bilinear coarse mesh vs exact map at every output pixel, fixtures + heavy sample
+tools/synthgen/.venv/Scripts/python.exe tools/dewarp_ref/measure_mesh_error.py `
+  --data tools/synthgen/out/dataset `
+  --json tools/synthgen/out/dewarp_ref/mesh_error.json
 
 # visual check: dewarp one sample per tier into tools/synthgen/out/
 ... evaluate_dewarp.py --data tools/synthgen/out/dataset --render 1
@@ -32,15 +39,20 @@ tools/synthgen/.venv/Scripts/python.exe tools/dewarp_ref/evaluate_dewarp.py `
 
 | File | Purpose |
 |---|---|
-| `reference_dewarp.py` | contour validation, centripetal Catmull-Rom, arc-length tables, Coons patch, strip remap, Newton inversion |
-| `evaluate_dewarp.py` | T-03 dataset evaluation: homography baseline vs dewarp, clean vs jittered |
+| `reference_dewarp.py` | contour validation, centripetal Catmull-Rom, arc-length tables, Coons patch, strip remap, Newton inversion, coarse-cell fold check |
+| `evaluate_dewarp.py` | T-03 dataset evaluation: homography baseline vs dewarp, clean vs jittered, A1 fidelity |
+| `fidelity.py` | A1 fit: global anisotropic scale + translation, aspect ratio, local horizontal-scale CV |
+| `measure_mesh_error.py` | B1 measurement: bilinear 40x56 mesh vs exact `eval` per output pixel |
 | `make_fixtures.py` | writes the small committed androidTest fixtures (320x400 input, reference output, map grid) |
-| `tests/test_reference_dewarp.py` | arc-length uniformity, flat-page identity, Coons/ruled equivalence, validation, output size, inversion |
+| `tests/test_reference_dewarp.py` | arc-length uniformity, flat-page identity, Coons/ruled equivalence, validation, output size, inversion, fidelity, fold check |
 
 ## Conventions that must not drift
 
 - Normalized points are scaled by `(W, H)`, not `(W-1, H-1)` (matches T-03 and `metrics.py`).
-- `left`/`right` run top to bottom; their endpoints are snapped to the top/bottom corners.
+- `left`/`right` run top to bottom; their endpoints must be within `1e-3` normalized of the
+  matching top/bottom corners (they are snapped inside that tolerance, rejected outside it).
+- Edge ordering is monotonic **along the edge chord** (first point to last point), not in x/y, so
+  pages rotated past 45 degrees validate.
 - Arc-length tables use 32 samples per spline segment; knots use `alpha = 0.5`.
 - The coarse mesh is **40 columns x 56 rows**; output size is `round(length) + 1`.
 - Rounding is Python `round()` (half to even); the C++ side uses `std::nearbyint`.

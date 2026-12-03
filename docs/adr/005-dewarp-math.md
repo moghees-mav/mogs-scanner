@@ -141,8 +141,10 @@ For a straight/no-side contour `L_L`/`L_R` are the corner-to-corner segment leng
   Python and C++ meshes are the same array.
 - Per-pixel map for output pixel `(x,y)`: `u = x/(W-1)`, `v = y/(H-1)`. The map is the **bilinear
   interpolation of the coarse mesh** at that `(u,v)`, not a fresh Coons evaluation per pixel. The
-  spec prescribes this and it is what makes strips cheap; the parity test therefore compares the
-  coarse mesh nodes directly (exact Coons evaluation) and the rendered image separately.
+  spec prescribes this and it is what makes strips cheap. The parity test therefore samples the
+  exact Coons map `S(u,v)` on the fixture's 33x45 `(u,v)` grid (not the 40x56 coarse nodes, and
+  not the bilinear per-pixel map) and compares the rendered image separately; the coarse-mesh
+  interpolation error itself is measured by the T-04b hardening test (amendment 2026-12-04, B1).
 - Strip height: `stripRows` in `[64, 1024]`, default `256`, clamped so the last strip is the
   remainder. Per strip: allocate `CV_32FC2` `stripRows x W`, fill from the coarse mesh, `cv::remap`
   the source into a `stripRows x W` destination, copy into the output `cv::Mat`.
@@ -252,11 +254,11 @@ void dewarpStrips(const cv::Mat& source_bgr, cv::Mat& dest_bgr, const Map&, int 
 - Monotonic ordering: top/bottom strictly increasing in `x`; left/right strictly increasing in `y`;
   consecutive spacing `>= 1e-6` normalized. This is the spec 3.1 "enforce monotonic ordering"
   requirement, enforced at construction rather than during drag (drag-time enforcement is the
-  editor's job, T-10).
+  editor's job, T-07).
 - JNI surface is narrow: create/free handle, output size, sample boundary (test), sample map
   (test), dewarp file -> file. Pixels never cross JNI: the file path in, file path out form keeps
   the source and destination in native `cv::Mat`s and uses `cv::imread`/`cv::imwrite`. `Bitmap`
-  hand-off for the editor arrives with T-10's preview path, not here.
+  hand-off for the editor preview arrives with T-07/T-08, not here.
 - Kotlin API in `:core:imaging`: `DewarpEngine.create(...) -> DewarpSession` (`AutoCloseable`,
   `close()` frees the native handle exactly once; double close is a no-op). `PageContour` is added
   to `:core:model` exactly as spec 3.1 defines it, so detection/editor code can share it later;
@@ -328,3 +330,259 @@ numbers are emulator numbers; no physical device was attached. Full tables are i
 - **ASan**: `mogs_dewarp_bench_asan` built and ran on the emulator with no report, exit 0. Leak
   evidence here is the heap returning to baseline; Android ASan did not print an LSan summary, so
   this ADR does not claim a LeakSanitizer result for the new code.
+
+## Amendment 2026-12-04 - T-04b dewarp hardening (protocols frozen before measurement)
+
+- Slice: T-04b (`slice/T-04b-dewarp-hardening`), an independent review of this ADR and
+  `dewarp.cpp`.
+- Status: accepted. The protocols in sections A1/B1 below are fixed before any new number is
+  produced. The T-03 generator, the T-03 metric, and the T-03 baselines are **not** changed; the
+  default 40x56 coarse mesh is **not** changed by this slice.
+- Scope guard: no detection, filter, or UI code is touched. This is dewarp math, validation, JNI
+  safety, and measurement only.
+
+### A1. Geometric-fidelity metric (new primary diagnostic; frozen here)
+
+Straightness is invariant to anisotropic scaling. A page stretched or compressed along one axis
+still has straight text lines, so the old metric cannot see the failure that arc-length
+reparameterization exists to prevent. Add a fidelity metric that compares predicted flat
+coordinates against the known flat grid.
+
+Protocol, per sample:
+
+1. Take the GT backward mesh `flat_to_image` on its 65x65 grid. The GT flat coordinates are the
+   known grid `g_ij = (j*(flat_w-1)/64, i*(flat_h-1)/64)`; the GT image points are
+   `M_ij = flat_to_image[i, j]`.
+2. Invert the dewarp map at every `M_ij` with the existing Newton inversion (20 iterations,
+   central differences with one-sided differences on the clamped boundary). The initial guess is
+   the exact grid coordinate of the point, `(u, v) = (j/64, i/64)`, not the nearest-node search
+   used by the straightness path. Predicted flat coordinates are
+   `p_ij = (u*(flat_w-1), v*(flat_h-1))`. Interior points must reach `< 1e-6` image px. A GT
+   boundary point can sit outside the spline patch (the 9-point spline boundary is not the
+   analytic GT border, and jitter moves it); such a point is kept at its clamped best fit rather
+   than dropped, because dropping it would change the metric. The measured maximum residual is
+   reported with the results so the clamp cannot be mistaken for exact inversion.
+3. Fit the best global anisotropic scale plus translation, separately per axis:
+   `p ~ (sx*gx + tx, sy*gy + ty)` by ordinary least squares. Report:
+   - RMS residual `sqrt(mean(|p - (sx*gx+tx, sy*gy+ty)|^2))`, in flat px;
+   - fitted aspect ratio `sx/sy` (ideal 1.0);
+   - the coefficient of variation of the local horizontal scale: for each mesh cell
+     `r_ij = (p_x[i,j+1] - p_x[i,j]) / (g_x[j+1] - g_x[j])` (the GT horizontal step is uniform),
+     `CV = std(r)/mean(r)` over all 64x65 cells (ideal 0).
+4. Run the same three numbers for the 4-corner homography baseline on the same `M_ij`: the GT
+   homography for clean input, and the homography rebuilt from the jittered corners for jittered
+   input (the same fair-baseline rule as section 8 of this ADR).
+5. Run for clean and jittered contours on all 200 samples and report per tier and overall.
+
+Interpretation rule: the heavy-tier fidelity results are reported plainly with numbers, including
+any strong compression near the gutter. They are an input to the T-13b decision, not a target to
+tune. Nothing in the generator, metric, or baseline is adjusted after seeing them.
+
+### B1. Mesh-interpolation error (frozen here)
+
+The shipped renderer draws from a bilinear interpolation of the 40x56 coarse mesh, while the
+existing parity test compares the exact `Map::eval`. Measure that difference directly.
+
+Protocol:
+
+- For every output pixel `(x, y)` of the map's own output size, with `u = x/(W-1)` and
+  `v = y/(H-1)`: `exact = Map::eval(u, v)`, `bilinear` = the value the strip renderer writes into
+  its `CV_32FC2` map from the same 40x56 node array, and
+  `d = ||bilinear - exact||` in source px.
+- Report max and p99.9 (nearest-rank at 99.9%, 1e-4 px histogram bins).
+- Configurations: the five parity fixtures at AUTO; the five fixtures at A4@200; and a sample of
+  ten heavy-tier contours (dataset sample ids) at AUTO and A4@200 in the Python reference. The
+  native instrumented test covers the five fixtures at AUTO and the heavy fixtures at A4@200.
+- Target: p99.9 **< 0.25 px**. If exceeded, STOP and report the numbers with options (denser mesh,
+  adaptive density) and their time/memory cost. Do not change the default mesh without approval.
+
+### C1. Validation changes (tests first)
+
+1. **Chord-projection monotonicity.** Replace "strictly increasing in x" (top/bottom) and "in y"
+   (left/right) with "strictly increasing when projected onto the edge's chord direction, first
+   point to last point". This accepts pages rotated beyond 45 degrees. The 1e-6 duplicate guard
+   stays: consecutive projected spacing must be `>= 1e-6` normalized.
+2. **Fold-over check.** Compute the signed area of every coarse-mesh cell (39x55 cells from the
+   40x56 nodes). Throw `DewarpError` if any cell has non-positive area; all cells must keep the
+   same (positive) orientation. Expose `minCellAreaRatio()` = minimum cell area / mean cell area,
+   so the editor (T-07) can warn on near-degenerate shapes without rejecting them.
+3. **Side endpoints are never silently overwritten.** A supplied `left`/`right` endpoint must be
+   within **1e-3 normalized** of its matching top/bottom corner; inside that tolerance it is
+   snapped to the corner (the Coons corner-consistency condition), outside it `DewarpError` is
+   thrown. This applies to `left[0]`/`top[0]`, `left[-1]`/`bottom[0]`, `right[0]`/`top[-1]`,
+   `right[-1]`/`bottom[-1]`.
+
+Tests: a contour rotated 60 degrees and one rotated 90 degrees are accepted; a self-looping edge
+is rejected; a deliberately folded contour is rejected by the cell-area check; side endpoints
+within and outside tolerance are both tested. Python and C++ must agree. The committed parity
+fixtures are regenerated only if one of these changes alters a valid fixture's map.
+
+### D1. JNI exception mapping (frozen here)
+
+Every JNI entry point in `:core:imaging` (`dewarp_jni.cpp` and `mogs_jni.cpp`) catches:
+
+- `DewarpError` / `std::invalid_argument` -> `java.lang.IllegalArgumentException`;
+- any other `std::exception` -> `java.lang.RuntimeException`;
+- `...` -> `java.lang.RuntimeException`.
+
+No C++ exception may cross into the JVM. Null handles keep the existing
+`IllegalStateException` contract. Instrumented tests pass invalid contours (too few points,
+non-monotonic/looping, folded, non-finite coordinates, bad image size) and assert a Kotlin
+exception is thrown and a subsequent native call still succeeds.
+
+### E1. Pixel-centre convention: analysis result (no change)
+
+The review proposed that `x_px = nx * W` is edge-based (pixel `i` spans `[i, i+1)`) while
+`cv::remap` uses index coordinates (pixel `i`'s centre at `i`), which would be a systematic
+half-pixel shift. That premise does not hold for this codebase, and the fix is deliberately **not**
+applied:
+
+- T-03 defines the normalized contour by dividing the generator's projected **index** coordinate
+  by `W` (`warp.py::_normalised`: `u / image_width`). So `nx * W` recovers that index coordinate
+  exactly; it is not an edge coordinate. The GT mesh is likewise built on index grids
+  (`linspace(0, flat_width-1, 65)` and `linspace(0, flat_height-1, 65)`) and projects flat pixel
+  centres to image pixel centres.
+- `cv2.remap` in the generator consumes those same index coordinates (`warp.py::invert_map` builds
+  `map_x/map_y` from `np.arange(w)` and `np.arange(h)`). Reference and native therefore sample the
+  same index coordinate that the GT calls `nx*W`.
+- The output side is index-based too: output pixel `x` uses `u = x/(W-1)`, so the first and last
+  output pixels map to the first and last contour positions. This is what makes the flat-page test
+  an exact integer crop (`DewarpMap` with `x in [10, 190]` yields `181 = 190-10+1` columns and
+  output pixel `x` reads source pixel `10+x`).
+- Applying `nx*W - 0.5` would therefore introduce a real half-pixel shift relative to the GT and
+  would break the exact flat-page crop; it would not remove one.
+
+Consequence: Python and C++ keep `nx*W`; the fixtures are not regenerated for this item; the
+existing flat-page exact-crop tests stay as the guard for the convention. This section is the
+precise "why" record the review asked for.
+
+### F1. Documentation reconciliation
+
+- Section 6 of this ADR said the parity test compares "the coarse mesh nodes directly"; section 10
+  said the map is sampled on a 33x45 grid of `S`. The tests sample the exact `S(u,v)` on the
+  33x45 `(u,v)` grid stored in the fixture (`sampleMap`), not the 40x56 coarse nodes. Section 6 is
+  corrected to say that.
+- The manual editor is **T-07** (spec 6, M1); this ADR's section 9 referred to T-10. Corrected.
+
+### A1 measured results (200 samples, clean and jittered)
+
+Straightness is unchanged from the T-04 record (clean 0.029 / 0.150 / 0.558 / 0.247, jittered
+0.819 / 0.882 / 1.218 / 0.973), as expected: this amendment adds a diagnostic, it does not tune
+the old metric. The A1 numbers are new and are reported as measured. `rms` is flat px; `asp` is
+`sx/sy`; `hcv` is the local horizontal-scale coefficient of variation.
+
+Clean contour:
+
+| tier | n | dewarp rms | asp | hcv | homography rms | asp | hcv |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mild | 66 | 6.817 | 1.0062 | 0.0649 | 3.398 | 0.9978 | 0.0368 |
+| moderate | 67 | 15.673 | 1.0116 | 0.1501 | 10.267 | 0.9965 | 0.1064 |
+| heavy | 67 | 29.626 | 1.0193 | 0.2998 | 29.442 | 0.9966 | 0.2904 |
+| overall | 200 | 17.425 | 1.0124 | 0.1721 | 14.424 | 0.9970 | 0.1451 |
+
+Jittered contour (same sigma 1.5 px model):
+
+| tier | n | dewarp rms | asp | hcv | homography rms | asp | hcv |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mild | 66 | 6.990 | 1.0059 | 0.0680 | 3.512 | 0.9976 | 0.0368 |
+| moderate | 67 | 15.730 | 1.0117 | 0.1527 | 10.344 | 0.9970 | 0.1067 |
+| heavy | 67 | 29.708 | 1.0189 | 0.3039 | 29.473 | 0.9958 | 0.2904 |
+| overall | 200 | 17.529 | 1.0122 | 0.1754 | 14.498 | 0.9968 | 0.1452 |
+
+Inversion residual, reported because all GT mesh points are used: every non-converged point is on
+the **boundary ring** of the 65x65 GT mesh. Interior points invert to 8.1e-13 px in the worst
+sample; the clean worst boundary residual is 1.64 px and the jittered worst is 19.17 px
+(`0171_heavy`, bottom edge). That is expected: the dewarp boundary is the 9-point spline through
+the contour, while the GT mesh border is the analytic projection (and the jittered contour is
+moved by up to a few px). Those boundary points are kept at their clamped prediction rather than
+dropped, so the A1 RMS below includes the boundary ring; no point was removed and no threshold was
+relaxed to improve the table. The interior stretch signal (the thing A1 was added for) is
+unaffected by the clamp.
+
+Honest reading, not tuned: the dewarp is **worse than the 4-corner homography on geometric
+fidelity** in every tier (overall 17.4 vs 14.4 flat px clean), and on heavy it is at parity
+(29.6 vs 29.4) while being dramatically better on straightness (0.558 vs 8.044). The fitted aspect
+is close to 1 but systematically above it (heavy 1.0193 clean), i.e. a ~2% horizontal stretch in
+the flat prediction, and the local horizontal scale is strongly non-uniform on heavy
+(hcv 0.2998). This is the failure mode the old metric cannot see: text lines are straight, but the
+flat-coordinate mapping is compressed/stretched across the page. These numbers are the T-13b input
+the review asked for; no generator, metric, or baseline was adjusted. The straightness wins in
+section 8 remain true, but they must not be read as geometric fidelity.
+
+### B1 measured results (target p99.9 < 0.25 px)
+
+Python reference measurement (`tools/dewarp_ref/measure_mesh_error.py`, 30 rows: 5 fixtures at
+AUTO and A4@200, 10 heavy dataset samples at AUTO and A4@200). The five committed fixtures **pass**
+both configurations; the full-resolution heavy sample **does not**:
+
+| configuration | range of p99.9 px | worst row |
+|---|---:|---|
+| 5 fixtures, AUTO | 0.0044 - 0.1071 | heavy_clean 0.1071 |
+| 5 fixtures, A4@200 | 0.0044 - 0.1068 | heavy_clean 0.1068 |
+| 10 heavy samples, AUTO | 0.0881 - 0.5742 | 0138_heavy 0.5742 |
+| 10 heavy samples, A4@200 | 0.0881 - 0.5742 | 0138_heavy 0.5742 |
+
+Failing rows (8 of 30; each failing sample fails at both AUTO and A4@200): `0133_heavy`
+(p99.9 0.2675 / 0.2671), `0137_heavy` (0.2801), `0138_heavy` (0.5742), `0139_heavy`
+(0.2619 / 0.2617). `0140_heavy` is just under the target at 0.2400 / 0.2401. Max values reach
+0.6617 px (`0138_heavy`). The native instrumented test covers the five fixtures at AUTO and the
+two heavy fixtures at A4@200; it passes (`heavy_clean` 0.107 px).
+
+**This is a STOP on the mesh target.** The default 40x56 mesh is not changed. Options, with cost:
+
+1. **Denser fixed mesh, e.g. 64x90 nodes.** Node count 2,240 -> 5,760 (2.57x); coarse-map memory
+   17,920 -> 46,080 bytes (+28,160 bytes, negligible against the 64 MiB budget); mesh build
+   2,240 -> 5,760 exact Coons evaluations (still far below one strip's remap cost); strip-map fill
+   and per-pixel memory are unchanged. Bilinear error scales ~h^2, so the worst 0.574 px is
+   expected to fall to roughly 0.22 px; that is an estimate, not a measured result. It also
+   changes the rendered pixels slightly, so the five parity fixtures would be regenerated.
+2. **Adaptive density.** Refine only high-curvature/gutter cells (e.g. 40x56 base plus extra rows
+   near the gutter). Node count and memory between the current and option 1, but it needs a
+   per-map refinement pass and new mesh tests; no implementation or measured number exists yet.
+3. Keep 40x56 and accept up to ~0.57 px on the heaviest contours. This is a product decision, not
+   a code change.
+
+No option is applied in T-04b; approval is required before changing the default mesh.
+
+### C1/D1/E1/F1 verification
+
+- **C1 chord-projection validation:** Python tests accept 60- and 90-degree rectangles and reject
+  a self-looping edge; the C++ instrumented tests do the same through JNI.
+- **C1 fold-over / min cell area:** the 200-sample evaluation constructed 400 maps (clean and
+  jittered) with **0 fold rejections**. The smallest measured `minCellAreaRatio` was 0.126
+  (`0171_heavy`, jittered); heavy-tier minimum 0.126, moderate 0.671, mild 0.893. The deliberately
+  folded contour is rejected in both Python and C++.
+- **C1 side endpoints:** within 1e-3 snaps and the map equals the corner; beyond 1e-3 throws in
+  both implementations. The frozen jitter model now assigns the shared top/bottom corner value to
+  the touching side endpoints before validation (same RNG draws and the same effective contour as
+  the old silent snap). Evidence that the effective jitter did not change: the straightness table
+  above reproduces the T-04 numbers exactly, and the five committed fixtures still reproduce
+  without regeneration (the Python fixture test passes).
+- **D1 JNI exception safety:** every entry point in `dewarp_jni.cpp` and `mogs_jni.cpp` now uses
+  the shared `mogs/jni_util.h` translation. Instrumented tests pass invalid contours (too few,
+  looping, folded, non-finite, bad image size), a bad aspect, a closed/null handle, an invalid
+  `MatHolder` size, and a `std::length_error` from an absurd map sample; each throws the expected
+  Kotlin exception and a following native call still succeeds. No C++ exception crosses the JVM.
+- **E1:** no code change, for the reasons recorded above; the exact flat-page crop test still
+  guards the convention.
+- **F1:** the two parity descriptions now agree (exact `S` on a 33x45 `(u,v)` grid; rendered image
+  separately), and the editor references are T-07.
+
+### Gates measured for T-04b
+
+```
+Python dewarp tests: 36/36 OK
+Gradle assembleDebug: OK | lint: 0 errors, 6 pre-existing version warnings | test: 1 JVM test OK
+Instrumented :core:imaging: 20/20 OK (6 DewarpEngine + 10 hardening + 4 NativeImaging)
+ASan bench: mogs_dewarp_bench_asan small exited 0 with no ASan report
+16 KB check: 16/16 packaged .so files, ELF64 PT_LOAD alignment 0x4000
+Bench (x86_64 emulator, idle): preview 235.7-271.1 ms/page, full 1029-1091 ms/page;
+  declared buffers 49.09 MiB, RSS delta 49.9-50.2 MiB, heap end 0.01 MiB
+```
+
+Bench note, reported plainly: the T-04 record was preview 105.9 ms and full 420.9 ms per page on
+this emulator; T-04b measures about 2.5x that with **unchanged memory**. The strip-map helper was
+refactored to expose the exact per-pixel map for the B1 measurement, but its arithmetic is the same
+and the per-strip column-cache recomputation is small; the cause of the timing delta is **not
+established** (host/emulator state is a candidate). It is recorded as an open issue rather than
+explained away, and no timing claim is made for a physical device.

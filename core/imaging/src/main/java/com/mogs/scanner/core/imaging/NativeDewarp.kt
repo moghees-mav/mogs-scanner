@@ -28,6 +28,12 @@ internal object NativeDewarp {
 
     external fun nativeSampleMap(handle: Long, columns: Int, rows: Int): FloatArray
 
+    /** Minimum coarse-cell area / mean coarse-cell area (ADR 005 amendment C1). */
+    external fun nativeMinCellAreaRatio(handle: Long): Double
+
+    /** [max, p99.9] of ||bilinear coarse mesh - exact Map::eval|| in source px (amendment B1). */
+    external fun nativeMeshInterpolationError(handle: Long): DoubleArray
+
     external fun nativeDewarpFile(
         handle: Long,
         sourcePath: String,
