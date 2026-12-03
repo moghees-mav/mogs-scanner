@@ -112,3 +112,26 @@ Format:
 
 - **T-04b B1 mesh decision**: approved 2026-12-04 (80x112, 2x per axis), implemented and verified
   by the agent; worst p99.9 0.1359 px against the 0.25 px target. Cleared 2026-12-04.
+
+---
+
+# Review follow-ups for the next C++ slice — Status: OPEN
+
+Recorded from the ADR 005 / `dewarp.cpp` review (docs only; no code changed in T-04c). These are
+**not** cleared by T-04c and must be picked up by the next slice that touches `:core:imaging`:
+
+1. **`mogs::jni::throwJava` must return early if `env->ExceptionCheck()` is true**, so a pending
+   Java exception is never clobbered (CheckJNI would abort the process).
+2. **`computeOutputSize` must validate `measured_width`/`measured_height` as doubles against the
+   output-side limit BEFORE `pythonRound`/`static_cast<int>`** — the cast is undefined behaviour for
+   out-of-range values.
+3. **Add a maximum point count per edge (suggest 64)** in validation, in Python and C++, with tests.
+4. **Move test/diagnostic-only JNI entry points** (`nativeMeshInterpolationError`, and review
+   `nativeSampleMap`/`nativeSampleBoundary`) **behind a debug-only build flag or source set**, per
+   the rule that test code does not ship in `src/main`.
+5. **Cache the coarse mesh inside `Map` so it is built once** — the constructor's fold check and
+   `dewarpStrips` both build it.
+6. **Review the Kotlin `DewarpSession` for thread-safe close**: guard the handle with an atomic/lock
+   so no native call can use a freed handle.
+7. **Improve the fold-over error message** to mention possibly mirrored or swapped top/bottom edges,
+   since a negative area can also mean mirrored input.
