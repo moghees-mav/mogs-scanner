@@ -58,13 +58,28 @@ session (AGENT_RULES Section 15).
 | C++ standard | C++17 |
 | STL | `c++_shared` |
 | Dev ABIs (debug) | `arm64-v8a`, `x86_64` |
-| Release ABIs | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` (ADR 002) |
+| Release ABIs | `arm64-v8a`, `x86_64` (T-02b deviation from ADR 002 — see ADR 003; needs approval) |
 | CMake staging (Windows) | `C:/b/mogs` (`externalNativeBuild.cmake.buildStagingDirectory`) |
+
+## OpenCV build (T-02b)
+
+| Item | Value |
+|---|---|
+| Pinned version | 4.14.0 (tag commit `0654a42e…`, archive SHA-256 pinned in the script) |
+| Build script | `tools/build_opencv.py` (Python 3.10+; the only supported way to produce the libraries) |
+| Artifacts | `third_party/opencv-android/4.14.0/<abi>/{include,lib,opencv-build.json}` (git-ignored) |
+| OpenCV CMake staging | `C:/b/mogs/opencv-build/4.14.0` (short path, same reason as ADR 002) |
+| Download cache | `third_party/opencv-android/downloads/opencv-4.14.0.zip` (96.6 MB, checksum-verified) |
+| Windows note | the file sandbox denies writes outside the repo, so the OpenCV build needs escalated access to reach `C:/b` |
 
 ## Network
 
-`dl.google.com:443` reachable; the Gradle cache was cold for most Android/AndroidX artifacts, so
-the first builds download dependencies.
+| Item | Value |
+|---|---|
+| `dl.google.com:443`, `github.com:443`, `codeload.github.com:443` | TCP reachable |
+| Shell TLS (`git`, `Invoke-WebRequest`, `curl.exe`) | **broken on this host** — `git pull` fails with `schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS` and `Invoke-WebRequest` fails on receive, so git network operations must be done by the human (Android Studio). |
+| Python HTTPS (`urllib`) | **works** (OpenSSL, not schannel) — this is how `tools/build_opencv.py` downloads the archive. |
+| Gradle dependencies | `dl.google.com` is reachable; the Gradle cache was cold for most Android/AndroidX artifacts, so first builds download dependencies. |
 
 ## Shell and script policy
 

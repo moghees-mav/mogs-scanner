@@ -166,3 +166,124 @@ Open issues / questions:
 
 Human checklist: `docs/HUMAN_QUEUE.md` → "T-02a" (3 items).
 
+## T-02b Trimmed static OpenCV  (branch: `slice/T-02b-opencv`, commit: <sha>)
+
+Status: **DONE-PENDING-HUMAN** (CI run + release-ABI approval are human items)
+
+Changed:
+- `tools/build_opencv.py` — download + checksum verification + trimmed static build for
+  `arm64-v8a`/`x86_64`; `--check` verifies artifacts; single source of truth for the pin.
+- `docs/adr/003-opencv-android.md` — pin (version, tag commit, archive SHA-256), build flags, the
+  LTO/policy findings, and the release-ABI deviation needing approval.
+- `core/imaging/src/main/cpp/CMakeLists.txt` — imports the static archives (link group, `-flto`,
+  `--gc-sections`, `log`), fails with instructions when the artifacts are missing.
+- `core/imaging/src/main/cpp/mogs/mat_holder.h`, `mat_holder.cpp` — `MatHolder` owns a real
+  `cv::Mat`; the live-allocation counter is now correct across move-assignment.
+- `core/imaging/src/main/cpp/mogs_jni.cpp` — `nativeOpenCvVersion()` via `cv::getVersionString()`.
+- `core/imaging/src/main/java/.../NativeImaging.kt` — `OPENCV_VERSION` const + the new extern.
+- `core/imaging/src/androidTest/java/.../NativeImagingTest.kt` — 2 new tests (4 total).
+- `core/imaging/build.gradle.kts` — release `abiFilters` narrowed to the two ABIs (ADR 003).
+- `.github/workflows/ci.yml` — `actions/cache` keyed on OpenCV version + script hash; builds only
+  on a cache miss; then `--check` verifies the restored artifacts.
+- `.gitignore` — `third_party/opencv-android/`; `.idea/` local state ignored (shared tracked files
+  kept). `docs/{ENVIRONMENT,DEBUG_LOG,HUMAN_QUEUE}.md`, `docs/briefs/T-02b.md`.
+
+AC results:
+- Source pinned by version **and** checksum: **PASS** — OpenCV **4.14.0**, tag commit
+  `0654a42e19215ef25b1d367d822f3c630447e7c7`, archive
+  `opencv-4.14.0.zip` (101,246,139 bytes) SHA-256
+  `831375584ff7a680cbb4efbb242cf949d14a37a3c37cb029c503672fe035abb6`; `--verify-only` re-checks the
+  cached archive offline and passes. Recorded in ADR 003.
+- Only `core`, `imgproc`, `imgcodecs`; static; Release; `-Os`; LTO: **PASS** — configure reports
+  `To be built: core imgcodecs imgproc`; `BUILD_SHARED_LIBS=OFF`; flags `-Os -g0 … -flto`, and
+  `build.ninja` contains 469 `-flto` occurrences (0 before the fix — see DEBUG_LOG). JPEG2000, WebP,
+  TIFF, AVIF, Jasper, OpenEXR, IPP, OpenCL, ITT, ADE, tests, examples and bindings are off.
+- Per-ABI libraries for `arm64-v8a` + `x86_64` only: **PASS** — 8 archives for arm64, 7 for x86_64.
+- Binaries git-ignored: **PASS** — `git status` lists none of `third_party/opencv-android/`.
+- `tools/build_opencv.py` rebuilds from a clean tree: **PASS** — used for the whole slice; it
+  re-downloads, verifies, extracts, configures, builds, installs and normalises in one command.
+- CI restores via `actions/cache`, build only on miss: **PASS (locally reasoned, CI pending)** —
+  key `opencv-<version>-<hashFiles(tools/build_opencv.py)>`; the build step is gated on
+  `cache-hit != 'true'`; a `--check` step fails the job if the restore is incomplete. Needs a real
+  run (human item).
+- OpenCV linked into `:core:imaging`; `MatHolder` owns a real `cv::Mat`: **PASS** —
+  `libmogs_imaging.so` has `cv::getVersionString()` and `cv::Mat::Mat(int,int,int)` as defined
+  text symbols; `MatHolder` allocates `CV_8UC<channels>`.
+- JNI version function + test: **PASS** — `nativeOpenCvVersion()` returns `4.14.0` on
+  `emulator-5554`; test asserts equality with the pinned constant.
+- `assembleDebug lint test`: **PASS** — `BUILD SUCCESSFUL in 2m 3s` (combined gate run);
+  app lint **0 errors, 6 warnings** (the pre-existing version advisories), `:core:imaging` lint
+  **No issues found**; 1 JVM test, 0 failures.
+- Instrumented tests on the emulator: **PASS** — 4/4 on `emulator-5554`
+  (`Medium_Phone_API_36.1`, API 36, x86_64): `nativeAddReturnsSum`,
+  `smokeBufferIsReleasedBeforeReturning`, `openCvVersionIsReportedByTheLinkedLibrary`,
+  `smokeBufferUsesRealNumberOfChannels`.
+- ASan leak test: **PASS** — `mogs_mat_leak_test: PASS`, exit 0, x86_64 on the emulator with
+  `libclang_rt.asan-x86_64-android.so` in `DT_NEEDED` (32 ASan symbols). It first **failed**
+  with a genuine counter bug in the new move-assignment; fixed in the implementation, not by
+  weakening the test (`docs/DEBUG_LOG.md`).
+- 16 KB alignment: **PASS** — 8/8 debug and 8/8 release packaged `.so` files have `PT_LOAD`
+  align `0x4000`.
+- Sizes vs the spec's 4-6 MB per ABI estimate: **PASS, with a caveat** — see the table below.
+
+### Size record (T-02b)
+
+Static archives before linking (`third_party/opencv-android/4.14.0/<abi>/lib`, also in each
+`opencv-build.json`):
+
+| ABI | core | imgproc | imgcodecs | 3rdparty (jpeg/png/zlib/hal/cpufeatures) | total |
+|---|---|---|---|---|---|
+| arm64-v8a | 6,775,142 | 7,204,502 | 1,336,098 | 3,289,832 | **18,605,574 B (17.74 MiB)** |
+| x86_64 | 8,261,922 | 12,242,286 | 1,357,580 | 2,321,874 | **24,183,662 B (23.06 MiB)** |
+
+Shipped library (OpenCV is linked *inside* it; there is no separate OpenCV `.so`):
+
+| ABI | debug `libmogs_imaging.so` | release `libmogs_imaging.so` | estimate |
+|---|---|---|---|
+| arm64-v8a | 2,368,264 B (2.26 MiB) | **2,205,880 B (2.10 MiB)** | 4-6 MB |
+| x86_64 | 2,589,640 B (2.47 MiB) | **2,429,096 B (2.32 MiB)** | 4-6 MB |
+
+APKs (both contain only `arm64-v8a` + `x86_64` for `:core:imaging`):
+
+| APK | size |
+|---|---|
+| `app-debug.apk` | **36,114,174 B (34.44 MiB)** |
+| `app-release-unsigned.apk` | **24,133,898 B (23.02 MiB)** |
+
+**Caveat on the 4-6 MB comparison.** The shipped cost of OpenCV today is 2.10/2.32 MiB, i.e.
+*below* the estimate, and that number is not yet the steady state: `-Wl,--gc-sections` plus LTO
+currently drop almost all of `imgproc`/`imgcodecs`, because this slice's only call sites are
+`cv::Mat` and `cv::getVersionString()` (both core). Expect the figure to move toward — and
+probably into — the 4-6 MB band once dewarp (T-04) and filters/encode (T-11) actually call into
+those modules. The 17.74/23.06 MiB archive totals are the honest upper bound for the trimmed set.
+
+**The APK-size story is currently dominated by the STL, not OpenCV.** Each APK carries
+`libc++_shared.so` at 9,485,032 B (arm64) and 9,091,400 B (x86_64) — 18.1 MB of the 23.0 MB
+release APK — which looks like the unstripped NDK runtime. That predates T-02b (`c++_shared` comes
+from ADR 002) and is recorded as open issue 3 rather than fixed here.
+
+Gates: assembleDebug OK | assembleRelease OK | lint OK (0 errors, 6 version warnings) |
+test OK (1 JVM test) | instrumented OK (4/4 on emulator-5554) | native ASan leak test OK |
+16 KB check OK (8/8 debug, 8/8 release)
+
+Stubs added: none. The T-02a stand-in buffer is gone; `MatHolder` now holds a real `cv::Mat`.
+
+Decisions/ADRs: ADR 003 (OpenCV pin, build flags, explicit `-flto`, artifact/gitignore/CI policy,
+release-ABI deviation **pending approval**).
+
+Open issues / questions:
+1. **Release ABI coverage needs approval** — ADR 003 narrows release to `arm64-v8a` + `x86_64`.
+   Without it, `assembleRelease` cannot link 32-bit at all.
+2. **CI is unverified** until the branch is pushed; `git push` needs an escalated approval in this
+   session (shell TLS is broken — see `docs/ENVIRONMENT.md`).
+3. **`libc++_shared.so` is ~9 MB per ABI** in both APKs (18.1 MB of the release APK). Likely the
+   unstripped NDK runtime and pre-existing, not caused by T-02b. Worth a follow-up slice: strip it,
+   or switch 32-bit to `c++_static`, or move to the smaller `c++_shared` from the NDK's release
+   variant. Needs approval (dependency/ABI policy).
+4. `imgproc` and `imgcodecs` are configured, built and on the link line but not yet referenced by
+   any shipped call site, so a defect inside them would not be caught by this slice's tests.
+5. CMake 4.1.2 needed no `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`; the flag remains available as
+   `--policy-minimum` if a future bump reintroduces the error (ADR 003).
+
+Human checklist: `docs/HUMAN_QUEUE.md` → "T-02b" (4 items, incl. the ABI approval).
+

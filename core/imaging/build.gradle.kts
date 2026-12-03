@@ -35,9 +35,12 @@ android {
             }
         }
         release {
-            // Release covers every supported ABI. ADR 002.
+            // ADR 003 deviation, pending human approval: release is limited to the ABIs the
+            // trimmed OpenCV build covers. ADR 002's four-ABI release returns as soon as the
+            // OpenCV matrix is extended to 32-bit (a 32-bit ABI cannot link a library that was
+            // never built for it, so a four-ABI release does not link today).
             ndk {
-                abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+                abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
             }
         }
     }
