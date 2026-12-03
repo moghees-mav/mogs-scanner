@@ -401,12 +401,20 @@ class DewarpMap:
             p = self.eval(u, v)
             rx = p[:, 0] - pts[:, 0]
             ry = p[:, 1] - pts[:, 1]
-            pu = self.eval(u + h, v)
-            pv = self.eval(u, v + h)
-            ax = (pu[:, 0] - p[:, 0]) / h
-            ay = (pu[:, 1] - p[:, 1]) / h
-            bx = (pv[:, 0] - p[:, 0]) / h
-            by = (pv[:, 1] - p[:, 1]) / h
+            # One-sided differences on the clamped boundary: evaluating u+h at u=1 would clamp
+            # back to u and produce a zero derivative, which strands Newton on the edge.
+            u_plus = np.minimum(u + h, 1.0)
+            u_minus = np.maximum(u - h, 0.0)
+            v_plus = np.minimum(v + h, 1.0)
+            v_minus = np.maximum(v - h, 0.0)
+            pu = self.eval(u_plus, v)
+            pum = self.eval(u_minus, v)
+            pv = self.eval(u, v_plus)
+            pvm = self.eval(u, v_minus)
+            ax = (pu[:, 0] - pum[:, 0]) / (u_plus - u_minus)
+            ay = (pu[:, 1] - pum[:, 1]) / (u_plus - u_minus)
+            bx = (pv[:, 0] - pvm[:, 0]) / (v_plus - v_minus)
+            by = (pv[:, 1] - pvm[:, 1]) / (v_plus - v_minus)
             det = ax * by - ay * bx
             det = np.where(np.abs(det) < 1e-12, 1e-12, det)
             du = (-rx * by + ry * bx) / det

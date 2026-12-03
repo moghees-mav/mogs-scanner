@@ -466,8 +466,8 @@ Changed:
   jittered contours, with the homography baseline recomputed from the same corners.
 - `tools/dewarp_ref/make_fixtures.py` — five committed androidTest fixtures (one per tier + two
   jittered, 320x400, reference output + map sample).
-- `tools/dewarp_ref/tests/test_reference_dewarp.py` — 25 tests (arc-length, flat page, Coons,
-  validation, output size, inversion, fixture reproducibility).
+- `tools/dewarp_ref/tests/test_reference_dewarp.py` — 26 tests (arc-length, flat page, Coons,
+  validation, output size, inversion incl. the boundary regression, fixture reproducibility).
 - `tools/dewarp_ref/README.md` — run instructions and the conventions that must not drift.
 - `core/model/src/main/java/.../PageContour.kt` — spec 3.1 data class; enforces >= 4 points per
   top/bottom edge.
@@ -488,7 +488,7 @@ Changed:
 - `.gitignore` — `/testdata/real/` (the human's photos; this slice never reads them).
 
 AC results:
-- **Python reference implements 3.1**: PASS — 25/25 tests. Boundary arc-length spacing on the
+- **Python reference implements 3.1**: PASS — 26/26 tests. Boundary arc-length spacing on the
   bowed-contour fixture: CV **3.5e-6** (top), **7.6e-7** (bottom), **0** (left/right), limit 1e-2.
   Flat rectangular page returned unchanged (max **1** grey level, exact affine map). Ruled-only
   equals Coons-with-straight-sides to <1e-9 px. Bad point counts, non-monotonic ordering,
@@ -500,12 +500,14 @@ AC results:
   |---|---:|---:|---:|---:|
   | mild | 66 | 0.342 | **0.029** | -0.313 |
   | moderate | 67 | 1.972 | **0.150** | -1.822 |
-  | heavy | 67 | 8.044 | **0.557** | -7.487 |
-  | overall | 200 | 3.468 | **0.246** | -3.222 |
+  | heavy | 67 | 8.044 | **0.558** | -7.486 |
+  | overall | 200 | 3.468 | **0.247** | -3.221 |
 
   Target check: clearly better on moderate (13.1x) and heavy (14.4x); mild is 0.313 px **better**
   than the baseline, so the "no worse than +0.1 px" condition passes with room. All 200 samples
-  evaluated, 0 failures; the maximum Newton inversion residual was < 1e-6 px.
+  evaluated, 0 failures; the maximum Newton inversion residual was **9.1e-13 px** (an earlier
+  forward-difference Jacobian stranded 2 heavy-tier points on a clamped edge at 4.6 px; fixed and
+  recorded in `docs/DEBUG_LOG.md`).
 - **Jittered contour (Gaussian sigma 1.5 image px, fixed per-sample seed)**: PASS as a report, but
   **the mild tier is worse than the baseline** when the target is applied to jittered input:
 
@@ -513,7 +515,7 @@ AC results:
   |---|---:|---:|
   | mild | 0.343 | **0.819** |
   | moderate | 1.971 | **0.882** |
-  | heavy | 8.049 | **1.216** |
+  | heavy | 8.049 | **1.218** |
   | overall | 3.470 | **0.973** |
 
   Honest reading: the 4-corner homography barely reacts to per-point noise (it fits 4 points),
@@ -568,7 +570,7 @@ Open issues / questions:
 2. **Emulator numbers only.** No physical device attached; the spec 3.3 latency targets and the
    12 MP memory budget on real hardware remain unvalidated (queued for a device pass).
 3. **CI is unverified** until the branch is pushed (network git needs an escalated approval on
-   this host). The synthgen job now also runs 25 dewarp tests and the full 200-sample evaluation.
+   this host). The synthgen job now also runs 26 dewarp tests and the full 200-sample evaluation.
 4. **ASan did not print an LSan summary** on the emulator; the evidence for no leak is the heap
    returning to 0.01 MiB and the existing `MatHolder` leak test. Do not read this as a
    LeakSanitizer pass.

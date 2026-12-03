@@ -72,7 +72,7 @@ Format:
 ## T-04 — commit d0e48ae — Status: OPEN
 
 1. **CI**: push `slice/T-04-dewarp-math` and open the `synthetic generator and metrics harness` job.
-   Expected: `Dewarp reference unit tests` reports 25 tests OK; `Generate dataset and verify
+   Expected: `Dewarp reference unit tests` reports 26 tests OK; `Generate dataset and verify
    platform-independent hash` still passes; `Evaluate dewarp against the homography baseline`
    prints mild 0.029 / moderate 0.150 / heavy 0.557 in the `dewarp clean` column (clean
    homography 0.342 / 1.972 / 8.044) and exits 0. A printed `error:` line or a non-zero exit is a

@@ -254,6 +254,21 @@ class InvertTest(unittest.TestCase):
 
         self.assertGreater(float(residual[0]), 1.0)
 
+    def test_invert_points_just_inside_the_boundary(self) -> None:
+        # Regression: points within a few pixels of an edge used to strand Newton on the clamped
+        # boundary because the forward difference in u was identically zero there (4.6 px
+        # residual in sample 0148_heavy). One-sided differences fixed it.
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+        u = np.array([1.0 - 1e-4, 1.0 - 1e-5, 1e-5, 1e-4, 0.5])
+        v = np.full_like(u, 0.25)
+        points = page.eval(u, v)
+
+        uv, residual = page.invert(points)
+
+        self.assertLess(float(residual.max()), 1e-9)
+        np.testing.assert_allclose(uv[:, 0], u, atol=1e-7)
+
 
 class FixtureTest(unittest.TestCase):
     """The committed androidTest fixtures must still reproduce from the current reference."""

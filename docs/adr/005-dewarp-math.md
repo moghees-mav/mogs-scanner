@@ -181,7 +181,10 @@ them to image pixels with the bilinear GT mesh, then:
 
 1. **Dewarp path:** invert the dewarp map `S` (2D Newton, numerical Jacobian, 20 iterations,
    damped half-step; initial guess from the nearest coarse-mesh node; residual must be `< 1e-6`
-   image px or the sample is reported as a failure), obtaining `(u,v)`. Scale
+   image px or the sample is reported as a failure), obtaining `(u,v)`. The Jacobian is a central
+   difference, with a one-sided difference at `u/v = 0` or `1`: the edge curves clamp their
+   parameter, so a forward difference on the boundary would be identically zero and strand Newton
+   there (see `docs/DEBUG_LOG.md`, T-04). Scale
    `(u*(flat_w-1), v*(flat_h-1))` -> flat-page pixels.
 2. **Straightness:** RMS perpendicular distance of those 25 flat points from their total-least-
    squares line (`metrics.straightness_rms_px`), mean over lines, mean over images in the tier.
@@ -307,6 +310,9 @@ Measured on the attached `emulator-5554` (Android 36, x86_64) and the 200-sample
 numbers are emulator numbers; no physical device was attached. Full tables are in
 `docs/PROGRESS.md`.
 
+- **Inversion**: maximum Newton residual over all 200 clean and 200 jittered samples **9.1e-13
+  px**. The first run had 4.6 px on two heavy-tier points because of a boundary-degenerate
+  Jacobian; the one-sided-difference fix is recorded in `docs/DEBUG_LOG.md`.
 - **Parity, five fixtures** (`mild_clean`, `moderate_clean`, `heavy_clean`, `moderate_jitter`,
   `heavy_jitter`): map max absolute difference **2.6e-5 px** (limit 1e-3); output image mean
   absolute difference **<= 8.6e-5 grey levels**, 99.9th percentile **0**, no channel above 1 grey
