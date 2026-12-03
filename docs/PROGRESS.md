@@ -272,7 +272,8 @@ Decisions/ADRs: ADR 003 (OpenCV pin, build flags, explicit `-flto`, artifact/git
 release-ABI deviation **pending approval**).
 
 Open issues / questions:
-1. **Release ABI coverage needs approval** — ADR 003 narrows release to `arm64-v8a` + `x86_64`.
+1. ~~**Release ABI coverage needs approval.**~~ **Resolved 2026-12-03:** ADR 003 is Accepted; the
+   two-ABI release narrowing is approved for development, conditional on the release gate below.
    Without it, `assembleRelease` cannot link 32-bit at all.
 2. **CI is unverified** until the branch is pushed; `git push` needs an escalated approval in this
    session (shell TLS is broken — see `docs/ENVIRONMENT.md`).
@@ -289,5 +290,11 @@ Open issues / questions:
    on this host and were abandoned. The path is a plain `if(NOT IS_DIRECTORY …) message(FATAL_ERROR)`
    and `python tools/build_opencv.py --check` does cover the same condition for CI.
 
-Human checklist: `docs/HUMAN_QUEUE.md` → "T-02b" (4 items, incl. the ABI approval).
+### Release gates
+
+- **32-bit `armeabi-v7a` support (T-02b).** Before public release, decide on 32-bit
+  `armeabi-v7a` support (target market includes low-end devices). If kept, build OpenCV for
+  `armeabi-v7a` and re-enable it in release `abiFilters`.
+
+Human checklist: `docs/HUMAN_QUEUE.md` → "T-02b" (4 items) and "Release gates" (1 item).
 

@@ -47,6 +47,12 @@ Format:
 4. **Carried over from T-02a, still open**: HWASan (arm64) run, and the 16 KB *runtime* check on a
    16 KB page-size device. T-02b does not change those; they are unchanged items 2 and 3 above.
 
+## Release gates — Status: OPEN
+
+1. **32-bit `armeabi-v7a` support (T-02b).** Before public release, decide on 32-bit
+   `armeabi-v7a` support (target market includes low-end devices). If kept, build OpenCV for
+   `armeabi-v7a` and re-enable it in release `abiFilters`.
+
 ## Cleared
 
 - **T-01** (commit `ea83dab`): remote created; CI green on `41f587e`; app launched on an emulator and

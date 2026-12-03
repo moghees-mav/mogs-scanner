@@ -2,7 +2,8 @@
 
 - Date: 2026-12-03
 - Slice: T-02b
-- Status: accepted, with one deviation that needs human approval (see "Release ABI coverage")
+- Status: Accepted (approved for development on 2026-12-03; one release-gate condition, see
+  "Deviation: release ABI coverage")
 
 ## Context
 
@@ -95,7 +96,7 @@ short-path decision.
   own string, not the `CV_VERSION` header macro — so the instrumented test fails if the packaged
   `.so` is stale or built against a different OpenCV.
 
-## Deviation: release ABI coverage (needs approval)
+## Deviation: release ABI coverage
 
 ADR 002 says release builds all four ABIs (`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`). This
 slice builds OpenCV for `arm64-v8a` and `x86_64` only, as instructed, and a 32-bit ABI cannot link
@@ -110,7 +111,10 @@ produce a release APK at all. Options when the deviation is reviewed:
    32-bit 16 KB alignment question in ADR 002 to be settled first).
 3. Keep four ABIs in release but ship a stub for 32-bit (rejected: that is a fake result).
 
-**This item must be approved or redirected by the human before T-02b merges.**
+**Approved for development on 2026-12-03**, with one condition: before public release, 32-bit
+`armeabi-v7a` support must be decided (the target market includes low-end devices); if it is kept,
+OpenCV gets built for `armeabi-v7a` and the ABI is re-enabled in release `abiFilters`. The gate is
+tracked in `docs/PROGRESS.md` ("Release gates") and `docs/HUMAN_QUEUE.md` ("Release gates").
 
 ## Consequences
 
