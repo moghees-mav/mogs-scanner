@@ -11,14 +11,19 @@ local.properties
 *.hprof
 /app/release/
 
-# IntelliJ/Android Studio: keep shared project config, ignore per-user state.
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-/.idea/deviceManager.xml
+# IntelliJ/Android Studio: ignore all local IDE state. The shared project settings that were
+# already tracked stay tracked (the negations below); everything else is per-user.
+/.idea/*
+!/.idea/.gitignore
+!/.idea/.name
+!/.idea/AndroidProjectSystem.xml
+!/.idea/codeStyles/
+!/.idea/compiler.xml
+!/.idea/deploymentTargetSelector.xml
+!/.idea/gradle.xml
+!/.idea/inspectionProfiles/
+!/.idea/misc.xml
+!/.idea/runConfigurations.xml
 
 # Local scratch notes, never part of the build.
 APP_NAME.txt
