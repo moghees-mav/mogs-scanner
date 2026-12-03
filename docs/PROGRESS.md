@@ -450,3 +450,132 @@ Human checklist: re-run the `synthgen` job after the push; expect
 "platform hash check: OK (contour + mesh match tools/synthgen/expected_platform.json)",
 "determinism check: OK (12 samples rendered twice, identical hashes and PNG bytes)", and the same
 baseline table. Stop if either line is missing.
+## T-04 Offline dewarp prototype — Python reference + native strip port  (branch: `slice/T-04-dewarp-math`, commit: d0e48ae)
+
+Status: **DONE-PENDING-HUMAN** (CI, a real-device timing check, and the Section 11 second-opinion
+review are human items; all automatable AC pass locally)
+
+Changed:
+- `docs/adr/005-dewarp-math.md` — design + full math written **before** any code (AGENT_RULES 11):
+  conventions, centripetal Catmull-Rom knots, arc-length tables and inversion, Coons patch and the
+  ruled-only identity, output-size rules, coarse mesh/strips/remap, memory budget, the frozen
+  evaluation and jitter protocol, native/JNI surface, parity tolerances.
+- `tools/dewarp_ref/reference_dewarp.py` — Stage A reference (validation, splines, arc-length,
+  Coons, 40x56 mesh, strip `cv2.remap`, Newton inversion).
+- `tools/dewarp_ref/evaluate_dewarp.py` — per-tier evaluation over the T-03 set, clean and
+  jittered contours, with the homography baseline recomputed from the same corners.
+- `tools/dewarp_ref/make_fixtures.py` — five committed androidTest fixtures (one per tier + two
+  jittered, 320x400, reference output + map sample).
+- `tools/dewarp_ref/tests/test_reference_dewarp.py` — 25 tests (arc-length, flat page, Coons,
+  validation, output size, inversion, fixture reproducibility).
+- `tools/dewarp_ref/README.md` — run instructions and the conventions that must not drift.
+- `core/model/src/main/java/.../PageContour.kt` — spec 3.1 data class; enforces >= 4 points per
+  top/bottom edge.
+- `core/imaging/src/main/cpp/mogs/dewarp.{h,cpp}` — C++17 port: `unique_ptr` curves, scoped
+  `cv::Mat`s, validation in the map constructor, strip remap, per-strip timing stats.
+- `core/imaging/src/main/cpp/dewarp_jni.cpp` — narrow JNI (create/free/output size/sample
+  boundary/sample map/dewarp file; pixels stay native via imread/imwrite).
+- `core/imaging/src/main/cpp/tests/dewarp_bench.cpp` — 12 MP -> A4@200 benchmark and memory probe.
+- `core/imaging/src/main/java/.../{DewarpEngine,NativeDewarp}.kt` — Kotlin `DewarpEngine.create`
+  -> `DewarpSession` (`AutoCloseable`, idempotent close).
+- `core/imaging/src/androidTest/java/.../DewarpEngineTest.kt` — the required unit tests plus
+  five-fixture parity.
+- `core/imaging/src/androidTest/assets/dewarp/` — 1.6 MiB of small committed fixtures (test
+  assets, **not** `testdata/`).
+- `core/imaging/src/main/cpp/CMakeLists.txt` — new sources plus `mogs_dewarp_bench` and
+  `mogs_dewarp_bench_asan` executables.
+- `.github/workflows/ci.yml` — dewarp reference tests and the full evaluation in the synthgen job.
+- `.gitignore` — `/testdata/real/` (the human's photos; this slice never reads them).
+
+AC results:
+- **Python reference implements 3.1**: PASS — 25/25 tests. Boundary arc-length spacing on the
+  bowed-contour fixture: CV **3.5e-6** (top), **7.6e-7** (bottom), **0** (left/right), limit 1e-2.
+  Flat rectangular page returned unchanged (max **1** grey level, exact affine map). Ruled-only
+  equals Coons-with-straight-sides to <1e-9 px. Bad point counts, non-monotonic ordering,
+  duplicate points and absurd output sizes all rejected.
+- **Per-tier straightness RMS vs the T-03 4-corner homography** (flat-page pixels; mean per tier,
+  clean GT contour; negative delta is better):
+
+  | tier | n | homography | dewarp clean | delta |
+  |---|---:|---:|---:|---:|
+  | mild | 66 | 0.342 | **0.029** | -0.313 |
+  | moderate | 67 | 1.972 | **0.150** | -1.822 |
+  | heavy | 67 | 8.044 | **0.557** | -7.487 |
+  | overall | 200 | 3.468 | **0.246** | -3.222 |
+
+  Target check: clearly better on moderate (13.1x) and heavy (14.4x); mild is 0.313 px **better**
+  than the baseline, so the "no worse than +0.1 px" condition passes with room. All 200 samples
+  evaluated, 0 failures; the maximum Newton inversion residual was < 1e-6 px.
+- **Jittered contour (Gaussian sigma 1.5 image px, fixed per-sample seed)**: PASS as a report, but
+  **the mild tier is worse than the baseline** when the target is applied to jittered input:
+
+  | tier | homography (jittered corners) | dewarp jittered |
+  |---|---:|---:|
+  | mild | 0.343 | **0.819** |
+  | moderate | 1.971 | **0.882** |
+  | heavy | 8.049 | **1.216** |
+  | overall | 3.470 | **0.973** |
+
+  Honest reading: the 4-corner homography barely reacts to per-point noise (it fits 4 points),
+  while the spline interpolates all 36 jittered handles; the mild case therefore misses the +0.1
+  target by +0.476 px **for jittered input**. On moderate and heavy the dewarp is still 2.2x and
+  6.6x better than the jittered-corner baseline. This is not tuned away: it is handed to the
+  T-13b curvature-scope gate and to the detection-smoothing work (spec 3.2 already specifies EMA/
+  Kalman smoothing and a +/-6 px snap before dewarp, which this offline slice does not model).
+- **Native port with RAII, narrow JNI, Kotlin API**: PASS — `assembleDebug` compiles both ABIs; no
+  new dependency; no detection/filter/UI change.
+- **Parity with the Python reference, 5 fixed fixtures** (`mild_clean`, `moderate_clean`,
+  `heavy_clean`, `moderate_jitter`, `heavy_jitter`): PASS — 10/10 instrumented tests. Map maximum
+  absolute difference **2.6e-5 px** (limit 1e-3); output image mean absolute difference
+  **<= 8.6e-5 grey levels**, p99.9 = **0**, fraction above 8 = **0** (limits 1.0 / 8 / 0.05%).
+- **Required native unit tests (written before the implementation)**: PASS —
+  `boundaryArcLengthSpacingIsUniformWithinOnePercent` (all four edges, <1%),
+  `flatUndistortedPageIsReturnedUnchanged` (max 1 grey level, 181x221 exact crop),
+  `straightSidePointsGiveTheSameMapAsRuledOnlyMode`, `rejectsFewerThanFourTopOrBottomPoints`,
+  `rejectsNonMonotonicOrdering`, plus the parity test.
+- **Peak native memory, 12 MP (3000x4000) -> A4@200 (1654x2339), emulator**: PASS — declared
+  buffers 49.09 MiB (source 34.33 + output 11.07 + strip map 3.23 + coarse map 0.02), process peak
+  RSS delta **49.91 MiB**, bionic heap returns to **0.01 MiB** after freeing source/output. Budget
+  in ADR 005 is **64 MiB**, so ~14 MiB headroom. **Emulator numbers, not device numbers.**
+- **Time per strip/page, emulator**: preview 1000x1333 -> 899x1095 (5 strips): **105.9 ms/page**,
+  19.5 ms mean/strip. Full 12 MP -> A4@200 (10 strips): **420.9 ms/page**, **41.0 ms mean/strip**
+  (min 7.2, max 67.8). One full-res page alive at once in both cases. Emulator only; the spec 3.3
+  device targets are **not** validated by these numbers.
+- **`testdata/real/` ignored, nothing under `testdata/` committed**: PASS — the path is in
+  `.gitignore`; `git status` shows no `testdata/` entry; the slice read none of those photos.
+- **No new dependency**: PASS — the reference reuses the approved numpy/opencv-python-headless
+  environment; native code uses only the already-linked OpenCV core/imgproc/imgcodecs.
+
+Gates: assembleDebug OK | lint OK (0 errors, 6 pre-existing version warnings; `:core:imaging` "No
+issues found") | test OK (1 JVM test, 0 failures) | detekt OK | instrumented tests OK (10/10 on
+`emulator-5554`, API 36, x86_64) | ASan bench OK (no report, exit 0) | 16 KB check OK (16/16
+packaged `.so` files, ELF64 `PT_LOAD` align 0x4000)
+
+Stubs added: none.
+
+Decisions/ADRs: **ADR 005** (all math and conventions; measured-parity/memory amendment).
+Notable choices: corners are shared and jittered once; output pixel count is `round(length)+1`;
+Python half-to-even rounding is mirrored by `std::nearbyint`; `BORDER_REPLICATE` for the remap;
+`AUTO`/`ORIGINAL` ignore `targetDpi` because no camera intrinsics exist offline; parity fixtures
+are test assets, not `testdata/`.
+
+Open issues / questions:
+1. **Jitter sensitivity (mild).** The clean contour result is excellent, but per-point noise costs
+   more than it costs the 4-corner baseline on mild (0.819 vs 0.343). The real pipeline smooths
+   and snaps contour points (spec 3.2); T-05/T-07 must show whether the delivered contour is
+   closer to the clean or the jittered case. Relevant to T-13b. No smoothing was added in T-04
+   because the spec says handles sit on the spline and T-04 is the offline prototype.
+2. **Emulator numbers only.** No physical device attached; the spec 3.3 latency targets and the
+   12 MP memory budget on real hardware remain unvalidated (queued for a device pass).
+3. **CI is unverified** until the branch is pushed (network git needs an escalated approval on
+   this host). The synthgen job now also runs 25 dewarp tests and the full 200-sample evaluation.
+4. **ASan did not print an LSan summary** on the emulator; the evidence for no leak is the heap
+   returning to 0.01 MiB and the existing `MatHolder` leak test. Do not read this as a
+   LeakSanitizer pass.
+5. Carried from T-02a/T-02b: HWASan (arm64) and the 16 KB runtime check on a 16 KB-page device.
+6. Section 11 requires a second-opinion review of the dewarp math before merge; the ADR and the
+   parity fixtures are the review material.
+7. `DewarpSession` assumes single-threaded use (close() is guarded, calls are not). That matches
+   the one-page-at-a-time rule; revisit if the editor preview shares a session.
+
+Human checklist: `docs/HUMAN_QUEUE.md` -> "T-04" (3 items + carried items).

@@ -68,3 +68,25 @@ Format:
 
 - **T-01** (commit `ea83dab`): remote created; CI green on `41f587e`; app launched on an emulator and
   verified by the human. Cleared 2026-12-03.
+
+## T-04 — commit d0e48ae — Status: OPEN
+
+1. **CI**: push `slice/T-04-dewarp-math` and open the `synthetic generator and metrics harness` job.
+   Expected: `Dewarp reference unit tests` reports 25 tests OK; `Generate dataset and verify
+   platform-independent hash` still passes; `Evaluate dewarp against the homography baseline`
+   prints mild 0.029 / moderate 0.150 / heavy 0.557 in the `dewarp clean` column (clean
+   homography 0.342 / 1.972 / 8.044) and exits 0. A printed `error:` line or a non-zero exit is a
+   failure: stop and send the log.
+2. **Second opinion before merge (AGENT_RULES 11, dewarp math is high-risk)**: review
+   `docs/adr/005-dewarp-math.md` and the parity method. Focus on: arc-length reparameterization
+   applied to all four boundaries, the Coons/ruled-only identity, the `round(length)+1` output
+   sizing, and whether the five fixtures are a credible oracle. No code change is requested; a
+   "looks right" or a concrete objection both count.
+3. **Visual sanity check (local, no device)**: open
+   `tools/synthgen/out/dewarp_ref/0000_mild_dewarp.png`, `0066_moderate_dewarp.png` and
+   `0133_heavy_dewarp.png` (generated from the T-03 set; regenerate with
+   `python tools/dewarp_ref/evaluate_dewarp.py --data tools/synthgen/out/dataset --render 1`).
+   Expected: text lines visibly horizontal, no fold/tear along the gutter, no black or smeared
+   band at the page edge. The heavy sample keeps a small residual bow by design (0.56 px metric).
+4. **Carried from T-02a/T-02b (unchanged by T-04)**: HWASan run on arm64, and the 16 KB runtime
+   check (`getconf PAGE_SIZE` = 16384) on a 16 KB-page device.
