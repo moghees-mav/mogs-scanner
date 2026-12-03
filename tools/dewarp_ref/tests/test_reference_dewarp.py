@@ -1,0 +1,314 @@
+"""Unit tests for the Python dewarp reference.
+
+Run with:
+    python -m unittest discover -s tools/dewarp_ref/tests -v
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+TOOL_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOL_ROOT))
+
+from reference_dewarp import (  # noqa: E402
+    ASPECT_A4,
+    ASPECT_AUTO,
+    COARSE_COLS,
+    COARSE_ROWS,
+    Contour,
+    DewarpError,
+    DewarpMap,
+    EdgeCurve,
+    compute_output_size,
+    build_map,
+)
+
+
+def _bowed_contour(top_amp: float = 0.05, bottom_amp: float = 0.03) -> dict:
+    t = np.linspace(0.0, 1.0, 9)
+    top = np.stack([0.10 + 0.80 * t, 0.15 + top_amp * np.sin(np.pi * t)], axis=1)
+    bottom = np.stack([0.10 + 0.80 * t, 0.85 + bottom_amp * np.sin(np.pi * t)], axis=1)
+    v = np.linspace(0.0, 1.0, 7)
+    left = np.stack([np.full_like(v, top[0, 0]), top[0, 1] + (bottom[0, 1] - top[0, 1]) * v], axis=1)
+    right = np.stack(
+        [np.full_like(v, top[-1, 0]), top[-1, 1] + (bottom[-1, 1] - top[-1, 1]) * v], axis=1
+    )
+    return {"top": top, "bottom": bottom, "left": left, "right": right}
+
+
+def _spacing_cv(curve, count: int = 129) -> float:
+    points = curve.sample_uniform(count)
+    step = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    return float(np.std(step) / np.mean(step))
+
+
+class ArcLengthTest(unittest.TestCase):
+    def test_semicircle_spacing_is_uniform_within_one_percent(self) -> None:
+        angles = np.linspace(-np.pi / 2.0, np.pi / 2.0, 9)
+        points = np.stack([100.0 + 100.0 * np.cos(angles), 200.0 + 100.0 * np.sin(angles)], axis=1)
+        curve = EdgeCurve(points, "semicircle")
+
+        self.assertLess(_spacing_cv(curve), 0.01, "semicircle arc-length spacing is not uniform")
+
+    def test_wavy_edge_spacing_is_uniform_within_one_percent(self) -> None:
+        t = np.linspace(0.0, 1.0, 9)
+        points = np.stack([20.0 + 700.0 * t, 100.0 + 60.0 * np.sin(2.5 * np.pi * t)], axis=1)
+        curve = EdgeCurve(points, "wavy")
+
+        self.assertLess(_spacing_cv(curve), 0.01, "wavy edge arc-length spacing is not uniform")
+
+    def test_straight_edge_spacing_is_exact(self) -> None:
+        points = np.array([[10.0, 20.0], [110.0, 20.0], [210.0, 20.0], [310.0, 20.0]])
+        curve = EdgeCurve(points, "straight")
+        step = np.linalg.norm(np.diff(curve.sample_uniform(200), axis=0), axis=1)
+
+        self.assertAlmostEqual(float(step.mean()), 300.0 / 199.0, places=9)
+        self.assertLess(_spacing_cv(curve, 200), 1e-9)
+
+    def test_arc_length_matches_analytic_semicircle(self) -> None:
+        angles = np.linspace(-np.pi / 2.0, np.pi / 2.0, 9)
+        points = np.stack([100.0 + 100.0 * np.cos(angles), 200.0 + 100.0 * np.sin(angles)], axis=1)
+        curve = EdgeCurve(points, "semicircle")
+
+        # Catmull-Rom through 9 circle points is slightly shorter than the true arc.
+        self.assertAlmostEqual(curve.length / (np.pi * 100.0), 1.0, delta=0.01)
+
+
+class FlatPageTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.width, self.height = 200, 260
+        rows = np.arange(self.height, dtype=np.float32)[:, None]
+        cols = np.arange(self.width, dtype=np.float32)[None, :]
+        self.source = np.stack(
+            [
+                np.broadcast_to(cols, (self.height, self.width)),
+                np.broadcast_to(rows, (self.height, self.width)),
+                np.broadcast_to(0.5 * (cols + rows), (self.height, self.width)),
+            ],
+            axis=2,
+        ).astype(np.uint8)
+        xs = np.array([10.0, 70.0, 130.0, 190.0])
+        top = np.stack([xs / self.width, np.full_like(xs, 20.0 / self.height)], axis=1)
+        bottom = np.stack([xs / self.width, np.full_like(xs, 240.0 / self.height)], axis=1)
+        self.contour = Contour(top, bottom)
+
+    def test_flat_page_is_returned_unchanged_within_one_grey_level(self) -> None:
+        page = DewarpMap(self.contour, (self.width, self.height), ASPECT_AUTO)
+        self.assertEqual((page.output_size.width, page.output_size.height), (181, 221))
+
+        rendered = page.render(self.source, strip_rows=128, interpolation=cv2.INTER_LINEAR)
+        expected = self.source[20:241, 10:191]
+
+        self.assertEqual(rendered.shape, expected.shape)
+        difference = np.abs(rendered.astype(np.int16) - expected.astype(np.int16))
+        self.assertLessEqual(int(difference.max()), 1, "flat page changed by more than 1 grey level")
+        self.assertLess(float(difference.mean()), 0.01)
+
+    def test_map_is_exactly_affine_for_a_rectangle(self) -> None:
+        page = DewarpMap(self.contour, (self.width, self.height), ASPECT_AUTO)
+        for u, v in ((0.0, 0.0), (0.25, 0.5), (1.0, 1.0), (0.75, 0.2)):
+            point = page.eval(u, v)
+            np.testing.assert_allclose(
+                point,
+                (10.0 + 180.0 * u, 20.0 + 220.0 * v),
+                atol=1e-9,
+                err_msg=f"affine map wrong at ({u}, {v})",
+            )
+
+
+class CoonsTest(unittest.TestCase):
+    def test_identity_with_side_points_equals_ruled_only(self) -> None:
+        bowed = _bowed_contour()
+        with_sides = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+        ruled = DewarpMap(
+            Contour(bowed["top"], bowed["bottom"]), (800, 1000), ASPECT_AUTO
+        )
+
+        self.assertTrue(ruled.ruled_only)
+        u = np.random.default_rng(7).random((20, 20))
+        v = np.random.default_rng(8).random((20, 20))
+        np.testing.assert_allclose(with_sides.eval(u, v), ruled.eval(u, v), atol=1e-9)
+
+    def test_ruled_patch_matches_boundary_curves(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(bowed["top"], bowed["bottom"]), (800, 1000), ASPECT_AUTO)
+
+        u = np.linspace(0.0, 1.0, 37)
+        np.testing.assert_allclose(page.eval(u, 0.0), page.top.eval_u(u), atol=1e-12)
+        np.testing.assert_allclose(page.eval(u, 1.0), page.bottom.eval_u(u), atol=1e-12)
+
+    def test_coons_patch_respects_side_curves(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+
+        v = np.linspace(0.0, 1.0, 23)
+        np.testing.assert_allclose(page.eval(0.0, v), page.left.eval_u(v), atol=1e-12)
+        np.testing.assert_allclose(page.eval(1.0, v), page.right.eval_u(v), atol=1e-12)
+
+    def test_corner_consistency(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+
+        np.testing.assert_allclose(page.eval(0.0, 0.0), page.p00, atol=1e-12)
+        np.testing.assert_allclose(page.eval(1.0, 0.0), page.p10, atol=1e-12)
+        np.testing.assert_allclose(page.eval(0.0, 1.0), page.p01, atol=1e-12)
+        np.testing.assert_allclose(page.eval(1.0, 1.0), page.p11, atol=1e-12)
+
+    def test_coarse_mesh_shape_and_corners(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+        mesh = page.coarse_mesh()
+
+        self.assertEqual(mesh.shape, (COARSE_ROWS, COARSE_COLS, 2))
+        np.testing.assert_allclose(mesh[0, 0], page.p00, atol=1e-12)
+        np.testing.assert_allclose(mesh[0, -1], page.p10, atol=1e-12)
+        np.testing.assert_allclose(mesh[-1, 0], page.p01, atol=1e-12)
+        np.testing.assert_allclose(mesh[-1, -1], page.p11, atol=1e-12)
+
+
+class ValidationTest(unittest.TestCase):
+    def test_rejects_too_few_top_points(self) -> None:
+        top = np.array([[0.1, 0.2], [0.5, 0.2], [0.9, 0.2]])
+        bottom = np.array([[0.1, 0.8], [0.5, 0.8], [0.9, 0.8]])
+        with self.assertRaises(DewarpError):
+            Contour(top, bottom)
+
+    def test_rejects_too_few_bottom_points(self) -> None:
+        top = np.array([[0.1, 0.2], [0.5, 0.2], [0.9, 0.2], [0.95, 0.2]])
+        bottom = np.array([[0.1, 0.8], [0.5, 0.8], [0.9, 0.8]])
+        with self.assertRaises(DewarpError):
+            Contour(top, bottom)
+
+    def test_rejects_non_monotonic_top(self) -> None:
+        top = np.array([[0.1, 0.2], [0.3, 0.21], [0.25, 0.22], [0.9, 0.2]])
+        bottom = np.array([[0.1, 0.8], [0.4, 0.8], [0.6, 0.8], [0.9, 0.8]])
+        with self.assertRaises(DewarpError):
+            Contour(top, bottom)
+
+    def test_rejects_duplicate_points(self) -> None:
+        top = np.array([[0.1, 0.2], [0.1, 0.2], [0.5, 0.2], [0.9, 0.2]])
+        bottom = np.array([[0.1, 0.8], [0.4, 0.8], [0.6, 0.8], [0.9, 0.8]])
+        with self.assertRaises(DewarpError):
+            Contour(top, bottom)
+
+    def test_rejects_unknown_aspect(self) -> None:
+        with self.assertRaises(DewarpError):
+            compute_output_size(100.0, 100.0, 140.0, 140.0, aspect="b5")
+
+    def test_rejects_bad_strip_rows(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+        with self.assertRaises(DewarpError):
+            page.render(np.zeros((1000, 800, 3), np.uint8), strip_rows=8)
+
+
+class OutputSizeTest(unittest.TestCase):
+    def test_auto_uses_measured_lengths(self) -> None:
+        size = compute_output_size(100.0, 100.0, 140.0, 140.0, ASPECT_AUTO)
+        self.assertEqual((size.width, size.height), (101, 141))
+
+    def test_a4_at_200_dpi(self) -> None:
+        size = compute_output_size(100.0, 100.0, 140.0, 140.0, ASPECT_A4, target_dpi=200)
+        self.assertEqual((size.width, size.height), (1654, 2339))
+
+    def test_a4_at_200_dpi_landscape(self) -> None:
+        size = compute_output_size(200.0, 200.0, 100.0, 100.0, ASPECT_A4, target_dpi=200)
+        self.assertEqual((size.width, size.height), (2339, 1654))
+
+    def test_paper_override_without_dpi_keeps_measured_short_side(self) -> None:
+        size = compute_output_size(100.0, 100.0, 140.0, 140.0, ASPECT_A4)
+        self.assertEqual(size.width, 101)
+        self.assertEqual(size.height, round(101 * 297 / 210))
+
+    def test_rejects_absurd_output(self) -> None:
+        with self.assertRaises(DewarpError):
+            compute_output_size(1e9, 1e9, 1e9, 1e9, ASPECT_AUTO)
+
+
+class InvertTest(unittest.TestCase):
+    def test_invert_round_trip(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+        rng = np.random.default_rng(11)
+        u = rng.uniform(0.05, 0.95, 200)
+        v = rng.uniform(0.05, 0.95, 200)
+        points = page.eval(u, v)
+
+        uv, residual = page.invert(points)
+
+        self.assertLess(float(residual.max()), 1e-6)
+        np.testing.assert_allclose(uv[:, 0], u, atol=1e-6)
+        np.testing.assert_allclose(uv[:, 1], v, atol=1e-6)
+
+    def test_invert_reports_large_residual_outside_page(self) -> None:
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+        _, residual = page.invert(np.array([[-5000.0, -5000.0]]))
+
+        self.assertGreater(float(residual[0]), 1.0)
+
+    def test_invert_points_just_inside_the_boundary(self) -> None:
+        # Regression: points within a few pixels of an edge used to strand Newton on the clamped
+        # boundary because the forward difference in u was identically zero there (4.6 px
+        # residual in sample 0148_heavy). One-sided differences fixed it.
+        bowed = _bowed_contour()
+        page = DewarpMap(Contour(**bowed), (800, 1000), ASPECT_AUTO)
+        u = np.array([1.0 - 1e-4, 1.0 - 1e-5, 1e-5, 1e-4, 0.5])
+        v = np.full_like(u, 0.25)
+        points = page.eval(u, v)
+
+        uv, residual = page.invert(points)
+
+        self.assertLess(float(residual.max()), 1e-9)
+        np.testing.assert_allclose(uv[:, 0], u, atol=1e-7)
+
+
+class FixtureTest(unittest.TestCase):
+    """The committed androidTest fixtures must still reproduce from the current reference."""
+
+    FIXTURE_DIR = TOOL_ROOT.parents[1] / "core/imaging/src/androidTest/assets/dewarp"
+
+    def test_fixtures_match_the_reference(self) -> None:
+        manifest = json.loads((self.FIXTURE_DIR / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest["fixtures"]), 5)
+        for fixture in manifest["fixtures"]:
+            name = fixture["name"]
+            with self.subTest(fixture=name):
+                payload = json.loads((self.FIXTURE_DIR / f"{name}.json").read_text(encoding="utf-8"))
+                contour = Contour(
+                    np.asarray(payload["contour"]["top"], dtype=np.float64),
+                    np.asarray(payload["contour"]["bottom"], dtype=np.float64),
+                    None if payload["contour"]["left"] is None
+                    else np.asarray(payload["contour"]["left"], dtype=np.float64),
+                    None if payload["contour"]["right"] is None
+                    else np.asarray(payload["contour"]["right"], dtype=np.float64),
+                )
+                page = DewarpMap(contour, tuple(payload["imageSize"]), ASPECT_AUTO)
+                self.assertEqual(
+                    [page.output_size.width, page.output_size.height], payload["outputSize"]
+                )
+
+                columns = payload["mapColumns"]
+                rows = payload["mapRows"]
+                u, v = np.meshgrid(
+                    np.linspace(0.0, 1.0, columns), np.linspace(0.0, 1.0, rows), indexing="xy"
+                )
+                expected = np.asarray(page.eval(u, v)).reshape(-1, 2)
+                stored = np.asarray(payload["mapPixels"], dtype=np.float64)
+                np.testing.assert_allclose(stored, expected, atol=2e-6)
+
+                image = cv2.imread(str(self.FIXTURE_DIR / f"{name}_expected.png"))
+                self.assertIsNotNone(image)
+                self.assertEqual(image.shape[0], page.output_size.height)
+                self.assertEqual(image.shape[1], page.output_size.width)
+
+
+if __name__ == "__main__":
+    unittest.main()

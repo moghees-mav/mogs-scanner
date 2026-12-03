@@ -79,3 +79,21 @@ Template:
   `DT_NEEDED` (so the run really is instrumented).
 - Resolution: fixed in the implementation, not by changing the test.
 
+
+## 2026-12-03 T-04 — evaluation inversion stalled on the clamped page edge (4.6 px residual)
+
+- Symptom: the first full T-04 evaluation reported `clean_max_invert_residual_px = 4.59` and
+  `jittered_max_invert_residual_px = 5.23` in the heavy tier. Only 2 of 350 sampled text-line
+  points in one sample (`0148_heavy`) were affected; the points sat ~4 px inside the page polygon
+  but the solver returned `u = 1.0` with a 4.6 px residual.
+- Hypothesis: the Newton Jacobian used a forward difference `eval(u + 1e-6, v)`. The edge curves
+  clamp their parameter to [0,1], so at exactly `u = 1` the perturbed evaluation returns the same
+  point, making the u-derivative zero and the 2x2 system singular. The clamp inside the iteration
+  then stranded the point on the boundary.
+- Experiment: switched the Jacobian to central differences, with one-sided differences at
+  `u/v = 0/1` (spans of `h` instead of `2h`), and added `test_invert_points_just_inside_the_boundary`.
+- Result: maximum inversion residual over all 200 samples dropped to **9.1e-13 px**; the tier
+  means moved by at most 0.002 px (heavy 0.557 -> 0.558, overall 0.246 -> 0.247), so the earlier
+  numbers were not materially wrong, only the worst-case point was.
+- Resolution: fixed in the reference implementation; the native port only evaluates the forward
+  map, so it needed no change.

@@ -1,0 +1,60 @@
+{
+ "schema": 1,
+ "fixtures": [
+  {
+   "name": "mild_clean",
+   "id": "0000_mild",
+   "jittered": false,
+   "output": [
+    248,
+    342
+   ],
+   "input_bytes": 167205,
+   "expected_bytes": 122550
+  },
+  {
+   "name": "moderate_clean",
+   "id": "0066_moderate",
+   "jittered": false,
+   "output": [
+    216,
+    319
+   ],
+   "input_bytes": 203966,
+   "expected_bytes": 114811
+  },
+  {
+   "name": "heavy_clean",
+   "id": "0133_heavy",
+   "jittered": false,
+   "output": [
+    265,
+    323
+   ],
+   "input_bytes": 235572,
+   "expected_bytes": 150748
+  },
+  {
+   "name": "moderate_jitter",
+   "id": "0067_moderate",
+   "jittered": true,
+   "output": [
+    210,
+    325
+   ],
+   "input_bytes": 207428,
+   "expected_bytes": 114825
+  },
+  {
+   "name": "heavy_jitter",
+   "id": "0134_heavy",
+   "jittered": true,
+   "output": [
+    208,
+    317
+   ],
+   "input_bytes": 228264,
+   "expected_bytes": 113337
+  }
+ ]
+}
