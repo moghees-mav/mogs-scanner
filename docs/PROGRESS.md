@@ -455,6 +455,9 @@ baseline table. Stop if either line is missing.
 Status: **DONE-PENDING-HUMAN** (CI, a real-device timing check, and the Section 11 second-opinion
 review are human items; all automatable AC pass locally)
 
+Follow-up commit `72bb020`: fixed the reference inversion's degenerate Jacobian on a clamped edge
+and added the regression test; every number below is from the re-run after that fix.
+
 Changed:
 - `docs/adr/005-dewarp-math.md` — design + full math written **before** any code (AGENT_RULES 11):
   conventions, centripetal Catmull-Rom knots, arc-length tables and inversion, Coons patch and the
