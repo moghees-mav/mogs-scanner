@@ -21,6 +21,7 @@ sys.path.insert(0, str(TOOL_ROOT))
 from config import WarpParams, load_config, sample_specs  # noqa: E402
 from generate import generate_dataset  # noqa: E402
 from harness import evaluate_sample  # noqa: E402
+from hashing import platform_dataset_sha256, sample_platform_sha256  # noqa: E402
 from metrics import (  # noqa: E402
     contour_polygon,
     corner_quad,
@@ -161,6 +162,52 @@ class MetricsSanityTest(unittest.TestCase):
         self.assertLess(straightness_rms_px(straight), 1e-9)
         bowed = np.stack([x, 10.0 + 0.01 * (x - 50.0) ** 2], axis=1)
         self.assertGreater(straightness_rms_px(bowed), 1.0)
+
+
+class PlatformHashTest(unittest.TestCase):
+    """The CI pin must survive float noise and endian/float-width changes, not real edits."""
+
+    @staticmethod
+    def _gt(contour: dict) -> dict:
+        return {"id": "0000_mild", "tier": "mild", "seed": 123, "contour": contour}
+
+    def test_ignores_noise_below_rounding_precision(self) -> None:
+        contour = {
+            edge: [[0.1, 0.2], [0.3456784, 0.9]] for edge in ("top", "bottom", "left", "right")
+        }
+        mesh = np.array(
+            [[[0.1234564, 10.0000004], [2.5, 3.0]]], dtype=np.float32
+        )
+        base = sample_platform_sha256(self._gt(contour), mesh)
+
+        noisy_contour = {
+            edge: [[x + 1e-9, y - 1e-9] for x, y in points]
+            for edge, points in contour.items()
+        }
+        noisy_mesh = mesh.astype(np.float64) + 1e-9
+        self.assertEqual(base, sample_platform_sha256(self._gt(noisy_contour), noisy_mesh))
+
+    def test_detects_a_real_ground_truth_change(self) -> None:
+        contour = {edge: [[0.1, 0.2]] for edge in ("top", "bottom", "left", "right")}
+        mesh = np.array([[[1.0, 2.0], [3.0, 4.0]]], dtype=np.float32)
+        base = sample_platform_sha256(self._gt(contour), mesh)
+        moved = {**contour, "top": [[0.1, 0.2001]]}
+        self.assertNotEqual(base, sample_platform_sha256(self._gt(moved), mesh))
+        self.assertNotEqual(base, sample_platform_sha256(self._gt(contour), mesh + 0.001))
+
+    def test_negative_zero_and_dtype_do_not_change_the_hash(self) -> None:
+        contour = {edge: [[0.0, 1.0]] for edge in ("top", "bottom", "left", "right")}
+        with_negative_zero = np.array([[[0.0, -0.0], [1.0, 2.0]]], dtype=np.float32)
+        with_positive_zero = np.array([[[0.0, 0.0], [1.0, 2.0]]], dtype=np.float64)
+        self.assertEqual(
+            sample_platform_sha256(self._gt(contour), with_negative_zero),
+            sample_platform_sha256(self._gt(contour), with_positive_zero),
+        )
+
+    def test_aggregate_is_sensitive_to_a_sample_digest(self) -> None:
+        first = platform_dataset_sha256("cfg", [("0000_mild", "a")])
+        second = platform_dataset_sha256("cfg", [("0000_mild", "b")])
+        self.assertNotEqual(first, second)
 
 
 if __name__ == "__main__":

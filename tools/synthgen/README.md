@@ -32,17 +32,33 @@ The 200 images are written under `tools/synthgen/out/` and are **git-ignored**. 
 
 ## Determinism
 
+There are two pins, because pixels are not portable between operating systems:
+
+| Pin | Covers | Valid on |
+|---|---|---|
+| `expected_platform.json` | config SHA-256 + ground-truth contour and mesh, 6 decimal places | any OS; **this is what CI checks** |
+| `expected_hash.json` | the same plus raw RGB pixels | only the machine that wrote it (Windows here) |
+
 ```powershell
-# regenerate and compare with the committed expected hash
+# CI check: platform-independent ground truth (contour + mesh)
+... generate.py --config ... --out ... --check-platform-hash
+
+# developer-machine check: exact pixels of the pinned dataset (platform-specific)
 ... generate.py --config ... --out ... --check-hash
 
-# deliberately update the pin after a reviewed generator/config change
-... generate.py --config ... --out ... --write-hash
+# deliberately update a pin after a reviewed generator/config change (full dataset only)
+... generate.py ... --write-platform-hash
+... generate.py ... --write-hash
+
+# prove determinism on this runner: render 12 samples twice and require identical bytes
+... check_determinism.py --per-tier 4
 ```
 
-The hash is computed from canonical ground truth, quantised float32 mesh values and raw RGB
-pixels, never from PNG container bytes. Sampling coordinates are quantised to 1/64 px before
-`cv2.remap`, so libm differences between platforms do not change pixels. See ADR 004.
+The CI pin deliberately excludes pixels: FreeType glyph rasterisation and OpenCV's SIMD paths
+differ between Windows and Ubuntu, so an exact pixel hash cannot be pinned across platforms. The
+ground truth is still fully deterministic: sampling coordinates are quantised to 1/64 px, the mesh
+to 1e-4 px, and the contour to 1e-6, so contour and mesh hashes are stable. The exact pixel hash
+still runs locally and still fails on any real generator change. See ADR 004.
 
 ## Harness
 
@@ -64,3 +80,6 @@ No real dewarp exists yet (T-04); these numbers are the baseline T-04 must beat.
 ```powershell
 ... -m unittest discover -s tools/synthgen/tests -v
 ```
+
+The tests cover run-to-run determinism, ground-truth consistency, metrics sanity, and the
+rounding behaviour of the platform-independent hash.

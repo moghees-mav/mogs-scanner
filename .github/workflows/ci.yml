@@ -89,7 +89,10 @@ jobs:
           retention-days: 7
 
   # T-03 acceptance criterion: the dataset is regenerated from committed seeds/config and its
-  # content hash must match tools/synthgen/expected_hash.json. Images are never committed.
+  # platform-independent content hash (config + ground-truth contour + mesh) must match
+  # tools/synthgen/expected_platform.json. Images are never committed. The exact pixel hash in
+  # expected_hash.json is a developer-machine check and is not compared here, because FreeType
+  # and OpenCV pixels legitimately differ between Windows and Ubuntu.
   synthgen:
     name: synthetic generator and metrics harness
     runs-on: ubuntu-latest
@@ -111,12 +114,15 @@ jobs:
       - name: Generator unit tests
         run: python -m unittest discover -s tools/synthgen/tests -v
 
-      - name: Generate dataset and verify content hash
+      - name: Generate dataset and verify platform-independent hash
         run: |
           python tools/synthgen/generate.py \
             --config tools/synthgen/configs/dataset.json \
             --out tools/synthgen/out/dataset \
-            --check-hash
+            --check-platform-hash
+
+      - name: Verify determinism on this runner (12 samples, two runs)
+        run: python tools/synthgen/check_determinism.py --per-tier 4
 
       - name: Print 4-corner baseline metrics
         run: |

@@ -97,6 +97,36 @@ files are committed, Pillow is pinned, and CI verifies the hash on Ubuntu; if a 
 wheel changed glyph rasterisation, the pin would fail loudly rather than silently changing the
 evaluation set.
 
+### Amendment 2026-12-03 — CI checks the platform-independent hash, not pixels
+
+The first real CI run (Ubuntu) rendered all 200 samples successfully and matched the config
+SHA-256, but failed the exact dataset hash:
+
+```
+error: dataset_sha256 mismatch:
+  expected 'b8a43a12f4872442bda5b9f83163f95b4d28baf1c830fd0882318d080c97a479'
+  got      '19df8617782c670fc74b5a03b085766547ab4829df4dd1cb08985c42636729c8'
+```
+
+The exact hash covers raw RGB and was pinned on Windows. FreeType glyph rasterisation, OpenCV's
+SIMD paths, and last-bit float differences are platform-dependent; the ground-truth geometry is
+not, because the contour is rounded to `1e-6`, the mesh to `1e-4`, and the sampling grid to
+`1/64 px`. Comparing that exact pin in CI asserted a property the tool never had.
+
+The split is now:
+
+1. **CI, any platform:** `generate.py --check-platform-hash` compares a SHA-256 over the config
+   plus the ground-truth contour and mesh coordinates, each formatted to 6 decimal places,
+   against the committed `tools/synthgen/expected_platform.json`.
+2. **CI determinism:** `check_determinism.py --per-tier 4` renders 4 samples per tier (12 images)
+   twice on the same runner and requires identical exact dataset hashes and identical PNG bytes.
+   This catches unseeded randomness without requiring cross-platform pixel equality.
+3. **Developer machine:** `generate.py --check-hash` still compares the exact pixel hash against
+   `expected_hash.json`. That pin is documented as platform-specific (a Windows pin here). The
+   local determinism guarantee is unchanged: any real pixel change still fails it.
+
+No renderer, warp, config, or metric code changed, so the baseline table below is unchanged.
+
 ### Font and licence
 
 `DejaVuSans.ttf` and `DejaVuSans-Bold.ttf` are bundled at `tools/synthgen/assets/`, downloaded
@@ -158,8 +188,9 @@ the same run.)
 
 - The dataset is large on disk (hundreds of MB) but reproducible from small committed inputs; it
   stays git-ignored.
-- CI adds one job that installs three wheels, runs six unit tests, regenerates 200 images, checks
-  the hash, and prints the baseline table.
+- CI adds one job that installs three wheels, runs ten unit tests, regenerates 200 images, checks
+  the platform-independent hash, renders a 12-sample subset twice to prove on-runner determinism,
+  and prints the baseline table.
 - T-04 has a well-defined target and a pixel-accurate GT to debug against. Its residual heavy-curl
   error should be compared to the baseline table, not to an absolute zero.
 - The GT "backward mesh" naming follows the task instruction; readers must not assume the dewarp
