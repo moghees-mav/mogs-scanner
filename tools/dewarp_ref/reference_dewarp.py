@@ -323,6 +323,53 @@ def compute_output_size(
     return _clamp_output(width, height)
 
 
+@dataclass(frozen=True)
+class Boundaries:
+    """The four arc-length-parameterized boundary curves plus the corner points, in image px."""
+
+    top: "EdgeCurve | StraightEdge"
+    bottom: "EdgeCurve | StraightEdge"
+    left: "EdgeCurve | StraightEdge"
+    right: "EdgeCurve | StraightEdge"
+    p00: np.ndarray
+    p10: np.ndarray
+    p01: np.ndarray
+    p11: np.ndarray
+
+
+def build_boundaries(contour: Contour, image_size: tuple[int, int]) -> Boundaries:
+    """Scale the normalized contour to image px and build the four edge curves.
+
+    Shared by the stock Coons map and by the T-04c candidate maps (ADR 006 section 7) so the
+    spline construction is literally the same code in every model.
+    """
+    width, height = int(image_size[0]), int(image_size[1])
+    scale = np.array([float(width), float(height)], dtype=np.float64)
+    top_px = contour.top * scale
+    bottom_px = contour.bottom * scale
+
+    top: EdgeCurve | StraightEdge = EdgeCurve(top_px, "top")
+    bottom: EdgeCurve | StraightEdge = EdgeCurve(bottom_px, "bottom")
+    if contour.left is not None:
+        left: EdgeCurve | StraightEdge = EdgeCurve(contour.left * scale, "left")
+    else:
+        left = StraightEdge(top_px[0], bottom_px[0], "left")
+    if contour.right is not None:
+        right: EdgeCurve | StraightEdge = EdgeCurve(contour.right * scale, "right")
+    else:
+        right = StraightEdge(top_px[-1], bottom_px[-1], "right")
+    return Boundaries(
+        top=top,
+        bottom=bottom,
+        left=left,
+        right=right,
+        p00=top_px[0],
+        p10=top_px[-1],
+        p01=bottom_px[0],
+        p11=bottom_px[-1],
+    )
+
+
 class DewarpMap:
     """Coons-patch map from output coordinates to image coordinates."""
 
@@ -339,24 +386,15 @@ class DewarpMap:
         self.image_size = (width, height)
         self.aspect = str(aspect).lower()
 
-        scale = np.array([float(width), float(height)], dtype=np.float64)
-        top_px = contour.top * scale
-        bottom_px = contour.bottom * scale
-        self.top: EdgeCurve | StraightEdge = EdgeCurve(top_px, "top")
-        self.bottom: EdgeCurve | StraightEdge = EdgeCurve(bottom_px, "bottom")
-        if contour.left is not None:
-            self.left: EdgeCurve | StraightEdge = EdgeCurve(contour.left * scale, "left")
-        else:
-            self.left = StraightEdge(top_px[0], bottom_px[0], "left")
-        if contour.right is not None:
-            self.right: EdgeCurve | StraightEdge = EdgeCurve(contour.right * scale, "right")
-        else:
-            self.right = StraightEdge(top_px[-1], bottom_px[-1], "right")
-
-        self.p00 = top_px[0]
-        self.p10 = top_px[-1]
-        self.p01 = bottom_px[0]
-        self.p11 = bottom_px[-1]
+        edges = build_boundaries(contour, (width, height))
+        self.top = edges.top
+        self.bottom = edges.bottom
+        self.left = edges.left
+        self.right = edges.right
+        self.p00 = edges.p00
+        self.p10 = edges.p10
+        self.p01 = edges.p01
+        self.p11 = edges.p11
 
         self._output = compute_output_size(
             self.top.length,
