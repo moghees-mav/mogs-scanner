@@ -42,7 +42,7 @@ tools/synthgen/.venv/Scripts/python.exe tools/dewarp_ref/measure_mesh_error.py `
 | `reference_dewarp.py` | contour validation, centripetal Catmull-Rom, arc-length tables, Coons patch, strip remap, Newton inversion, coarse-cell fold check |
 | `evaluate_dewarp.py` | T-03 dataset evaluation: homography baseline vs dewarp, clean vs jittered, A1 fidelity |
 | `fidelity.py` | A1 fit: global anisotropic scale + translation, aspect ratio, local horizontal-scale CV |
-| `measure_mesh_error.py` | B1 measurement: bilinear 40x56 mesh vs exact `eval` per output pixel |
+| `measure_mesh_error.py` | B1 measurement: bilinear 80x112 mesh vs exact `eval` per output pixel |
 | `make_fixtures.py` | writes the small committed androidTest fixtures (320x400 input, reference output, map grid) |
 | `tests/test_reference_dewarp.py` | arc-length uniformity, flat-page identity, Coons/ruled equivalence, validation, output size, inversion, fidelity, fold check |
 
@@ -54,7 +54,8 @@ tools/synthgen/.venv/Scripts/python.exe tools/dewarp_ref/measure_mesh_error.py `
 - Edge ordering is monotonic **along the edge chord** (first point to last point), not in x/y, so
   pages rotated past 45 degrees validate.
 - Arc-length tables use 32 samples per spline segment; knots use `alpha = 0.5`.
-- The coarse mesh is **40 columns x 56 rows**; output size is `round(length) + 1`.
+- The coarse mesh is **80 columns x 112 rows** (B1 decision, ADR 005 amendment 2026-12-04); output
+  size is `round(length) + 1`.
 - Rounding is Python `round()` (half to even); the C++ side uses `std::nearbyint`.
 
 The native parity tests will fail if any of these changes, which is the point.

@@ -125,3 +125,17 @@ Template:
   ~1.03-1.09 s. No before/after A/B build was run.
 - Result: **unresolved**; recorded as an open issue. No performance claim is made for a physical
   device, and no code was changed to chase the number.
+- Attempt 2 (2026-12-04, same session): re-ran the **same, unmodified 40x56 binary** (the
+  00:40 build) three times on an idle emulator, after the Python evaluation and Gradle builds had
+  finished: full **210.70 / 332.16 / 336.99 ms** (min/median/max), preview **54.41 / 93.40 /
+  98.16 ms**; declared buffers 49.09 MiB, RSS delta 50.08-50.45 MiB, heap end 0.01 MiB. All three
+  values are **faster than the T-04 record** (full 420.9 ms), and 3-5x faster than the 1029-1091 ms
+  recorded in attempt 1, with no code change. Under two deliberately started emulator CPU hogs the
+  same binary measured full 291.78 ms, still inside the range, so plain CPU contention does not
+  explain 1 s. The emulator (2 GB RAM, `Medium_Phone_API_36.1`) reports ~1.09 GB of swap in use at
+  ~136 MB free; host/emulator performance state is the only consistent explanation. The only code
+  difference in the timed path (hoisting two 1,654-entry column caches out of the strip loop)
+  costs at most ~16.5k divisions per page, i.e. well under 0.5 ms of a 300 ms page.
+- Resolution: not a code regression. The T-04b 1029-1091 ms entry is an unreproducible
+  environment outlier; the T-04 and T-04b numbers must not be compared across emulator sessions.
+  No code was changed to chase it, and no device performance claim is made.

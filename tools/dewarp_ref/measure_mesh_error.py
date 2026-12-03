@@ -1,6 +1,6 @@
 """B1 measurement: bilinear coarse-mesh map vs exact ``DewarpMap.eval`` per output pixel.
 
-The shipped renderer feeds a bilinear interpolation of the 40x56 coarse mesh to ``cv2.remap``.
+The shipped renderer feeds a bilinear interpolation of the 80x112 coarse mesh to ``cv2.remap``.
 This measures the geometric difference from the exact Coons evaluation at every output pixel,
 in source pixels, for:
 
@@ -32,6 +32,8 @@ sys.path.insert(0, str(TOOL_ROOT))
 from reference_dewarp import (  # noqa: E402
     ASPECT_A4,
     ASPECT_AUTO,
+    COARSE_COLS,
+    COARSE_ROWS,
     Contour,
     DewarpMap,
 )
@@ -141,7 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     failing = [row for row in rows if not row["pass"]]
     worst = max(rows, key=lambda row: row["p99_9_px"])
     print(
-        f"\nrows: {len(rows)}  failing (p99.9 >= {TARGET_P999_PX}): {len(failing)}  "
+        f"\ncoarse mesh: {COARSE_COLS}x{COARSE_ROWS} nodes  "
+        f"rows: {len(rows)}  failing (p99.9 >= {TARGET_P999_PX}): {len(failing)}  "
         f"worst p99.9: {worst['p99_9_px']:.4f} px ({worst['configuration']} {worst['name']})"
     )
 

@@ -4,7 +4,7 @@ Pipeline, exactly as documented in ``docs/adr/005-dewarp-math.md``:
 
 1. interpolating centripetal Catmull-Rom splines through every boundary,
 2. arc-length reparameterization of all four boundaries,
-3. Coons patch evaluated on a coarse 40x56 mesh,
+3. Coons patch evaluated on a coarse 80x112 mesh,
 4. per-pixel map upsampled from the coarse mesh in horizontal strips and ``cv2.remap``-ed.
 
 Coordinates in this module are image pixels; :class:`Contour` takes normalized [0,1] input and
@@ -23,8 +23,10 @@ import cv2
 import numpy as np
 
 # Fixed algorithm constants. They are part of the ADR, not tunables.
-COARSE_COLS = 40
-COARSE_ROWS = 56
+# Mesh density: 2x per axis over the original 40x56, per the B1 decision in ADR 005 amendment
+# 2026-12-04 (bilinear error scales ~h^2). One shared pair of constants for the whole reference.
+COARSE_COLS = 80
+COARSE_ROWS = 112
 ARC_SAMPLES_PER_SEGMENT = 32
 MIN_EDGE_POINTS = 4
 MIN_SIDE_POINTS = 2
@@ -428,7 +430,7 @@ class DewarpMap:
         return patch - corners
 
     def coarse_mesh(self) -> np.ndarray:
-        """40x56 node positions in image pixels, shape (COARSE_ROWS, COARSE_COLS, 2)."""
+        """80x112 node positions in image pixels, shape (COARSE_ROWS, COARSE_COLS, 2)."""
         if self._mesh is None:
             u = np.linspace(0.0, 1.0, COARSE_COLS)
             v = np.linspace(0.0, 1.0, COARSE_ROWS)

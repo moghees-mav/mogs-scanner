@@ -10,8 +10,10 @@
 namespace mogs::dewarp {
 
 // Fixed algorithm constants (docs/adr/005-dewarp-math.md). Not tunables.
-inline constexpr int kCoarseCols = 40;
-inline constexpr int kCoarseRows = 56;
+// Mesh density: 2x per axis over the original 40x56, per the B1 decision in ADR 005 amendment
+// 2026-12-04 (bilinear error scales ~h^2). One shared pair of constants for the whole port.
+inline constexpr int kCoarseCols = 80;
+inline constexpr int kCoarseRows = 112;
 inline constexpr int kArcSamplesPerSegment = 32;
 inline constexpr int kMinEdgePoints = 4;
 inline constexpr int kMinSidePoints = 2;
@@ -109,7 +111,7 @@ class Map {
 std::unique_ptr<Map> makeMap(const Contour& normalized, ImageSize image_size, Aspect aspect,
                              int target_dpi = 0);
 
-// Coarse 40x56 mesh in image pixels, row-major (kCoarseRows * kCoarseCols entries). Each node is
+// Coarse 80x112 mesh in image pixels, row-major (kCoarseRows * kCoarseCols entries). Each node is
 // the exact Coons evaluation used by dewarpStrips.
 void buildCoarseMesh(const Map& map, std::vector<cv::Vec2d>& mesh);
 
