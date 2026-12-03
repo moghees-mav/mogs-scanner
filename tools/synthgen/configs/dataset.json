@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "master_seed": 20261203,
+  "image_width": 800,
+  "image_height": 1000,
+  "flat_width": 680,
+  "flat_height": 940,
+  "mesh_grid": 65,
+  "counts": {
+    "mild": 66,
+    "moderate": 67,
+    "heavy": 67
+  },
+  "font_regular": "assets/DejaVuSans.ttf",
+  "font_bold": "assets/DejaVuSans-Bold.ttf",
+  "tiers": {
+    "mild": {
+      "bend": [0.55, 0.95],
+      "gutter": [0.15, 0.60],
+      "gutter_width": [0.10, 0.17],
+      "tilt_deg": [3.0, 9.0],
+      "yaw_deg": [-5.0, 5.0],
+      "roll_deg": [-2.0, 2.0],
+      "noise_sigma": [1.2, 2.8],
+      "blur_sigma": [0.0, 0.45],
+      "shadow": [0.18, 0.36],
+      "light": [0.86, 1.04],
+      "vignette": [0.02, 0.09],
+      "fingers": [0, 1],
+      "finger_prob": 0.28,
+      "clutter": [3, 7]
+    },
+    "moderate": {
+      "bend": [1.00, 1.70],
+      "gutter": [0.35, 0.95],
+      "gutter_width": [0.08, 0.14],
+      "tilt_deg": [8.0, 19.0],
+      "yaw_deg": [-9.0, 9.0],
+      "roll_deg": [-3.5, 3.5],
+      "noise_sigma": [2.5, 4.8],
+      "blur_sigma": [0.35, 0.85],
+      "shadow": [0.30, 0.52],
+      "light": [0.74, 0.98],
+      "vignette": [0.05, 0.16],
+      "fingers": [0, 2],
+      "finger_prob": 0.55,
+      "clutter": [5, 10]
+    },
+    "heavy": {
+      "bend": [1.80, 2.70],
+      "gutter": [0.65, 1.35],
+      "gutter_width": [0.06, 0.11],
+      "tilt_deg": [15.0, 29.0],
+      "yaw_deg": [-13.0, 13.0],
+      "roll_deg": [-4.5, 4.5],
+      "noise_sigma": [4.0, 7.0],
+      "blur_sigma": [0.65, 1.30],
+      "shadow": [0.42, 0.65],
+      "light": [0.62, 0.90],
+      "vignette": [0.08, 0.24],
+      "fingers": [1, 3],
+      "finger_prob": 0.92,
+      "clutter": [7, 13]
+    }
+  }
+}

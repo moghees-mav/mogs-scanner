@@ -31,3 +31,11 @@ APP_NAME.txt
 # Trimmed static OpenCV build output (T-02b). Regenerate with tools/build_opencv.py.
 # Binaries are never committed; CI restores them from a cache keyed on version + script hash.
 /third_party/opencv-android/
+
+# T-03 synthetic generator: the dataset is regenerated from config + seed, never committed.
+/tools/synthgen/.venv/
+/tools/synthgen/.tmp/
+/tools/synthgen/out/
+/tools/synthgen/pip.log
+__pycache__/
+*.pyc
