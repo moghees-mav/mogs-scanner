@@ -586,3 +586,161 @@ Open issues / questions:
    the one-page-at-a-time rule; revisit if the editor preview shares a session.
 
 Human checklist: `docs/HUMAN_QUEUE.md` -> "T-04" (3 items + carried items).
+
+## T-04b Dewarp hardening  (branch: `slice/T-04b-dewarp-hardening`, commit: b9e906f)
+
+Status: **DONE-PENDING-HUMAN** - A, C, D, E, F complete and verified. **B1 target misses on
+heavy samples, so B stopped at the numbers/options stage: the default 40x56 mesh was NOT changed
+and needs an explicit decision.**
+
+Trigger: independent review of ADR 005 and `dewarp.cpp` (A geometric fidelity, B mesh
+interpolation, C validation, D JNI safety, E pixel-centre convention, F docs).
+
+Changed:
+- `docs/adr/005-dewarp-math.md` - amendment freezes A1/B1/C1/D1/E1/F1 **before** measurement; then
+  records the measured A1/B1 numbers, the B1 STOP and options, the C/D verification, the
+  pixel-centre analysis, and the section 6/10 + T-07 documentation fixes.
+- `tools/dewarp_ref/fidelity.py` (new) - A1 global anisotropic scale + translation fit, `sx/sy`,
+  local horizontal-scale CV.
+- `tools/dewarp_ref/reference_dewarp.py` - chord-projection monotonicity, 1e-3 side-endpoint
+  tolerance (snap/don't overwrite), coarse-cell fold rejection + `min_cell_area_ratio`,
+  `initial_uv` Newton seeding, `per_pixel_strip_map`.
+- `tools/dewarp_ref/evaluate_dewarp.py` - A1 metric for clean/jittered dewarp and homography;
+  explicit shared-corner jitter; `--workers` (same per-sample computation, needed for runtime).
+- `tools/dewarp_ref/measure_mesh_error.py` (new) - B1 per-pixel bilinear-vs-exact measurement.
+- `tools/dewarp_ref/tests/test_reference_dewarp.py` - 10 new tests (rotations 60/90, self-loop,
+  fold, cell ratio, side snap/reject, fidelity identity/stretch/non-uniform).
+- `tools/dewarp_ref/README.md` - new commands, files, and the changed conventions.
+- `core/imaging/src/main/cpp/mogs/dewarp.{h,cpp}` - chord validation, fold check,
+  `minCellAreaRatio()`, `buildCoarseMesh`/`buildStripMap` helpers.
+- `core/imaging/src/main/cpp/dewarp_jni.cpp`, `mogs_jni.cpp`, `mogs/jni_util.h` - shared exception
+  translation; `nativeMinCellAreaRatio`, `nativeMeshInterpolationError`.
+- `core/imaging/src/main/java/.../{DewarpEngine,NativeDewarp}.kt` - Kotlin surface for the two new
+  diagnostics.
+- `core/imaging/src/androidTest/java/.../DewarpHardeningTest.kt` (new) - 10 tests for C1, B1, D1.
+
+### A1 geometric fidelity (new metric; flat px, 200 samples)
+
+Straightness is unchanged (clean 0.029 / 0.150 / 0.558 / 0.247; jittered 0.819 / 0.882 / 1.218 /
+0.973), which is expected: A adds a diagnostic and does not touch the old metric.
+
+Clean contour:
+
+| tier | n | dewarp rms | asp | hcv | homography rms | asp | hcv |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mild | 66 | 6.817 | 1.0062 | 0.0649 | 3.398 | 0.9978 | 0.0368 |
+| moderate | 67 | 15.673 | 1.0116 | 0.1501 | 10.267 | 0.9965 | 0.1064 |
+| heavy | 67 | 29.626 | 1.0193 | 0.2998 | 29.442 | 0.9966 | 0.2904 |
+| overall | 200 | 17.425 | 1.0124 | 0.1721 | 14.424 | 0.9970 | 0.1451 |
+
+Jittered contour: dewarp 6.990 / 15.730 / 29.708 / 17.529; homography 3.512 / 10.344 / 29.473 /
+14.498; dewarp asp 1.0122 and hcv 0.1754 overall. Full table in ADR 005.
+
+**Honest reading:** the dewarp is worse than the 4-corner homography on geometric fidelity in
+every tier (overall 17.4 vs 14.4) and only at parity on heavy (29.6 vs 29.4), while being much
+better on straightness (heavy 0.558 vs 8.044). The fitted aspect is systematically >1 on heavy
+(1.0193 clean, ~2% horizontal stretch) and the local horizontal scale is strongly non-uniform
+(heavy hcv 0.2998). This is the stretch the old metric cannot see; it feeds T-13b. No generator,
+metric, or baseline was tuned. All non-converged inversions are on the GT mesh boundary ring
+(interior max residual 8.1e-13 px; clean worst boundary 1.64 px, jittered worst 19.17 px on
+`0171_heavy`); boundary points are kept at their clamped prediction and the residual is reported.
+
+### B1 mesh-interpolation error (target p99.9 < 0.25 px) - STOP, target MISS
+
+Per-pixel `||bilinear 40x56 map - exact eval||` over every output pixel, 30 rows:
+
+| configuration | p99.9 range px | worst |
+|---|---:|---|
+| 5 fixtures AUTO | 0.0044 - 0.1071 | heavy_clean 0.1071 |
+| 5 fixtures A4@200 | 0.0044 - 0.1068 | heavy_clean 0.1068 |
+| 10 heavy samples AUTO | 0.0881 - 0.5742 | 0138_heavy 0.5742 |
+| 10 heavy samples A4@200 | 0.0881 - 0.5742 | 0138_heavy 0.5742 |
+
+Failing rows: `0133_heavy` 0.2675/0.2671, `0137_heavy` 0.2801, `0138_heavy` 0.5742,
+`0139_heavy` 0.2619/0.2617 (8 of 30 rows; each fails at AUTO and A4@200). `0140_heavy` is just
+under at 0.2400. Max 0.6617 px. The native instrumented test (5 fixtures AUTO, 2 heavy fixtures
+A4@200) passes and matches Python (heavy_clean 0.1071 / 0.1068).
+
+**Decision needed; default mesh unchanged.** Options with cost:
+1. 64x90 nodes: 2,240 -> 5,760 nodes (2.57x), coarse map 17,920 -> 46,080 B (+28 KB); mesh build
+   5,760 evals; strip-map cost unchanged; expected worst ~0.22 px by h^2 scaling (estimate);
+   parity fixtures must be regenerated because rendered pixels change slightly.
+2. Adaptive density: refine gutter/high-curvature cells; node/memory between option 1 and current,
+   but needs a new refinement pass and tests; not implemented or measured.
+3. Keep 40x56 and accept up to ~0.57 px on the heaviest contours (product decision).
+
+### C validation fixes - PASS
+
+- Chord-projection ordering: Python and C++ accept 60- and 90-degree rectangles and reject a
+  self-looping edge. The 1e-6 projected duplicate guard is preserved.
+- Fold-over: every coarse cell must be positive; the deliberately folded contour throws. Across
+  the full evaluation, 400 constructed maps (200 clean + 200 jittered) had **0 fold rejections**.
+  Smallest `minCellAreaRatio`: mild 0.893, moderate 0.671, heavy 0.126 (all clean/jittered).
+- Side endpoints: within 1e-3 snaps, outside throws, in both implementations. The frozen jitter
+  model now assigns the shared top/bottom corner to the touching side endpoints before validation;
+  the RNG draws and effective contour are unchanged, evidenced by the straightness table
+  reproducing T-04 exactly and the five parity fixtures reproducing without regeneration.
+
+### D JNI exception safety - PASS
+
+Every entry point in `dewarp_jni.cpp` and `mogs_jni.cpp` catches `DewarpError`/`invalid_argument`
+-> `IllegalArgumentException`, other `std::exception` -> `RuntimeException`, `...` ->
+`RuntimeException` via `mogs/jni_util.h`; no C++ exception crosses the JVM. Instrumented tests pass
+too-few/looping/folded/non-finite contours, bad image size, bad aspect, closed/null handle, invalid
+`MatHolder` size, and a `std::length_error` from an absurd map sample; each throws the expected
+Kotlin exception and a following native call still succeeds.
+
+### E pixel-centre convention - PASS (no shift, no change)
+
+The review's premise (edge-based `nx*W` fed to index-based `cv::remap`) does not hold in this
+codebase. T-03 defines normalized coordinates by dividing the generator's **index** coordinate by
+`W` (`warp.py::_normalised`), the GT mesh is built on index grids, and `cv2.remap` consumes those
+same indices. The output side is index-based too (`u = x/(W-1)`), which is why the flat-page test is
+an exact integer crop. Applying `nx*W - 0.5` would introduce a half-pixel shift relative to the GT
+and break that crop. Documented precisely in ADR 005 amendment E1; no fixture regeneration.
+
+### F documentation - PASS
+
+ADR 005 section 6 now matches the test (exact `S` on the 33x45 `(u,v)` grid, not coarse nodes;
+rendered image separately) and section 10 already said that. The editor references are T-07, not
+T-10.
+
+AC results summary:
+- A geometric fidelity: **PASS** (metric added and reported; heavy is poor, reported plainly).
+- B mesh interpolation: **FAIL** target (p99.9 up to 0.5742 px on heavy; STOP, options above).
+- C validation: **PASS** (Python + C++ tests; 0 false fold rejections on 400 maps).
+- D JNI safety: **PASS** (20/20 instrumented; invalid-input tests and process survival).
+- E pixel-centre: **PASS** (no shift; analysis documented).
+- F docs: **PASS**.
+
+Gates: assembleDebug OK | lint OK (0 errors, 6 pre-existing version warnings) | test OK (1 JVM
+test) | Python dewarp tests OK (36/36) | instrumented OK (20/20 on `emulator-5554`) |
+ASan bench OK (`mogs_dewarp_bench_asan small`, exit 0, no report) | 16 KB check OK (16/16 packaged
+`.so` files, ELF64 PT_LOAD align 0x4000)
+
+Bench (x86_64 emulator, idle): preview 235.7-271.1 ms/page, full 1029-1091 ms/page; declared buffers
+49.09 MiB, RSS delta 49.9-50.2 MiB, heap end 0.01 MiB. **Reported as measured:** these are ~2.5x
+the T-04 numbers (105.9 / 420.9 ms) with unchanged memory. The strip-map refactor is arithmetically
+identical and its per-strip cache recomputation is small; the cause is not established (emulator/
+host state is a candidate). Recorded as an open issue, not explained away.
+
+Stubs added: none.
+
+Decisions/ADRs: **ADR 005 amendment 2026-12-04** (A1/B1/C1/D1/E1/F1 protocols and results).
+
+Open issues / questions:
+1. **B1 decision required** (64x90 fixed mesh vs adaptive vs accept). No default-mesh change was
+   made.
+2. Bench timing delta vs T-04 is unexplained; memory is unchanged. Re-run on a device before
+   drawing performance conclusions.
+3. A1 boundary-ring clamping is expected but means the jittered A1 RMS includes boundary points;
+   interior inversion is exact (8.1e-13 px). No points were dropped.
+4. CI is unverified until this branch is pushed (network git needs an escalated single-command
+   approval on this host).
+5. Section 11 second-opinion review of the dewarp math is still required before merge.
+
+Human checklist:
+1. Decide the B1 mesh option (or accept 40x56).
+2. Push the branch (escalated approval) and re-run the `synthgen` CI job; expect 36 Python dewarp
+   tests and the B1/A1 evaluation to run.
+3. Confirm the benchmark timing on a physical device or a freshly booted emulator.

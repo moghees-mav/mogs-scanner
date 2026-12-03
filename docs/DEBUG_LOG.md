@@ -97,3 +97,31 @@ Template:
   numbers were not materially wrong, only the worst-case point was.
 - Resolution: fixed in the reference implementation; the native port only evaluates the forward
   map, so it needed no change.
+
+## 2026-12-04 T-04b - strict side-endpoint validation rejected every jittered contour
+
+- Symptom: after replacing the silent `left`/`right` endpoint overwrite with the 1e-3 tolerance,
+  the first 3-sample evaluation failed on every jittered map with e.g.
+  `left: first endpoint is 0.00236 from its corner (tolerance 0.001)`.
+- Hypothesis: `jitter_contour` drew independent noise for all four edges and relied on `Contour`
+  silently overwriting the side endpoints with the top/bottom corner values. The new validation
+  sees the pre-snap values, which are ~sqrt(2)*1.5/800 = 0.00265 normalized from the corner.
+- Experiment: drew the same noise (same RNG sequence) but assigned the already-jittered
+  top/bottom corner value to the touching side endpoints before constructing `Contour`, matching
+  the ADR section 8 "corners are one physical point" rule.
+- Result: clean and jittered evaluation runs with 0 failures; the straightness table reproduces
+  the T-04 numbers exactly and the five committed fixtures still reproduce, so the effective
+  jitter was not changed. Resolution: fixed at the caller, not by weakening the validation.
+
+## 2026-12-04 T-04b - bench timing ~2.5x the T-04 record on the same emulator
+
+- Symptom: `mogs_dewarp_bench full` measured 1029-1091 ms/page (preview 236-271 ms) versus the
+  T-04 record 420.9 ms (preview 105.9 ms), with identical memory (49.09 MiB declared, ~50 MiB RSS
+  delta, heap end 0.01 MiB).
+- Hypothesis (untested): host/emulator state (the A4@200 mesh tests had just run for ~54 s and the
+  full evaluation used 6 host workers) rather than the strip-map helper refactor, whose arithmetic
+  is identical and whose per-strip column-cache recomputation is O(W) per strip.
+- Experiment: repeated the full bench 3x on an otherwise idle emulator; results were stable at
+  ~1.03-1.09 s. No before/after A/B build was run.
+- Result: **unresolved**; recorded as an open issue. No performance claim is made for a physical
+  device, and no code was changed to chase the number.
