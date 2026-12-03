@@ -587,7 +587,7 @@ Open issues / questions:
 
 Human checklist: `docs/HUMAN_QUEUE.md` -> "T-04" (3 items + carried items).
 
-## T-04b Dewarp hardening  (branch: `slice/T-04b-dewarp-hardening`, commit: 0f21e7c)
+## T-04b Dewarp hardening  (branch: `slice/T-04b-dewarp-hardening`, commit: b9e906f, docs/perf follow-ups through 8ba3a5a)
 
 Status: **DONE-PENDING-HUMAN** - A, C, D, E, F complete and verified. **B1 target misses on
 heavy samples, so B stopped at the numbers/options stage: the default 40x56 mesh was NOT changed
