@@ -298,3 +298,155 @@ Open issues / questions:
 
 Human checklist: `docs/HUMAN_QUEUE.md` → "T-02b" (4 items) and "Release gates" (1 item).
 
+
+## T-03 Synthetic curved-page generator + metrics harness  (branch: `slice/T-03-synthetic-generator`, commit: 685c542)
+
+Status: **DONE-PENDING-HUMAN** (all automatable AC pass locally; the new CI job is the only
+unverified item because pushing needs an escalated approval on this host)
+
+Changed:
+- `tools/synthgen/config.py` - committed config loader, stable per-sample seed derivation, tier/effect parameters.
+- `tools/synthgen/warp.py` - analytic cylindrical + gutter-curl + perspective warp, fitted projection, fold rejection, Newton inverse.
+- `tools/synthgen/render.py` - flat page (text lines, grid, gradient, two simple figures) plus lighting, shadow, clutter, finger blobs, noise, and blur.
+- `tools/synthgen/hashing.py` - canonical per-sample and dataset SHA-256 over GT, mesh, and raw RGB (not PNG bytes).
+- `tools/synthgen/generate.py` - dataset CLI with `--check-hash` / `--write-hash`, manifest, 200-sample run.
+- `tools/synthgen/metrics.py`, `tools/synthgen/harness.py` - metric primitives, 4-corner homography baseline, per-tier table, optional Tesseract CER.
+- `tools/synthgen/tests/test_synthgen.py` - 6 unit tests (determinism, GT consistency, metrics sanity, contour shape, bowed-line guard).
+- `tools/synthgen/configs/dataset.json`, `requirements.txt`, `expected_hash.json`, `README.md`, `assets/DejaVuSans*.ttf`, `assets/LICENSE-DejaVu.txt`.
+- `.github/workflows/ci.yml` - `synthgen` job: install pins, run tests, regenerate 200 images, verify hash, print metrics.
+- `.gitignore` - dataset/venv/temp/cache paths.
+- `docs/adr/004-synthetic-generator.md`, `docs/briefs/T-03.md`.
+
+AC results:
+- Seeded generator under `tools/synthgen/`, never in a shipped source set: **PASS** - 200 images
+  (66 mild / 67 moderate / 67 heavy) at 800x1000, flat page 680x940, master seed 20261203.
+- Flat page content + known forward warp + effects: **PASS** - text lines, 3x3 grid, gradient,
+  two figures; cylinder + localised gutter curl + perspective, lighting gradient, soft shadow,
+  noise, blur, cluttered background, 0-3 finger blobs by tier. Parameters in the committed config.
+- GT contour points: **PASS** - 9 points per edge (minimum 5), top/bottom left-to-right,
+  normalised [0,1], corners included; left/right also emitted.
+- GT backward mesh: **PASS** - `mesh/<id>.npz` `flat_to_image` float32 `(65,65,2)`, flat-page
+  pixels -> image pixels, plus flat/image sizes. Naming/definition recorded in ADR 004.
+- Dataset regenerated from committed seed/config, images ignored: **PASS** - first full run
+  498.3 s; `git status` contains no generated image or `.venv`.
+- Same seed -> identical content hash: **PASS** - second full run 724.4 s produced the same
+  dataset SHA-256 `b8a43a12f4872442bda5b9f83163f95b4d28baf1c830fd0882318d080c97a479`
+  (`hash check: OK`); single-sample reproduction also matched byte-for-byte. Config SHA-256
+  `8edf1b32bfc98a111e255ad90e5686fda6225be0e4c1b287e8c6c913e73439f1`.
+- CI generates the dataset and verifies the hash: **ADDED, UNVERIFIED** - new `synthgen` job in
+  `.github/workflows/ci.yml`; needs a push.
+- Harness metrics per tier (4-corner homography baseline; mean over images):
+
+  | tier | images | text-line straightness RMS px | mask IoU | control-point RMS px | OCR CER |
+  |---|---|---:|---:|---:|---:|
+  | mild | 66 | **0.342** | 0.9903 | 7.219 | skipped (Tesseract absent) |
+  | moderate | 67 | **1.972** | 0.9797 | 18.627 | skipped |
+  | heavy | 67 | **8.044** | 0.9381 | 42.541 | skipped |
+  | overall | 200 | **3.468** | 0.9693 | 22.874 | skipped |
+
+  T-04 must beat these; heavy-curl straightness is the primary target. Heavy p95 straightness is
+  16.120 px.
+- OCR CER only when Tesseract exists: **PASS (skipped)** - binary not on PATH; harness prints
+  `OCR CER: skipped (Tesseract not installed)`.
+- Unit tests: **PASS** - 6/6 in 15.052 s. GT-consistency test warps the flat page with only the
+  emitted mesh and compares to the clean render: mean |diff| 0.48, p99 2.0 grey levels inside the
+  page. Metrics-sanity test gives straightness < 0.1 px and control-point error < 0.1 px on a flat
+  page.
+- `assembleDebug lint test`: **PASS** - `BUILD SUCCESSFUL in 1m 36s`, lint 0 errors / 6 pre-existing
+  version warnings, 1 JVM test, 0 failures.
+- No new Android dependencies and no `src/main` change: **PASS**.
+
+Gates: assembleDebug OK | lint OK (0 errors, 6 pre-existing version warnings) | test OK (1 JVM test) |
+native tests N/A (no native change) | 16 KB check N/A (no `.so` change)
+
+Stubs added: none.
+
+Decisions/ADRs: ADR 004 (warp math, tier ranges, GT format, "backward mesh" naming, hash policy,
+DejaVu licence and SHA-256 pins, metric definitions, baseline numbers).
+
+Open issues / questions:
+1. **CI job not run**; it is queued in `docs/HUMAN_QUEUE.md`. Cross-platform determinism is the
+   remaining risk: maps are quantised to 1/64 px and the hash ignores PNG bytes, but FreeType
+   rasterisation of the bundled font on Ubuntu versus Windows is only proven on the Windows host.
+2. Tesseract is not installed, so CER is skipped with a printed message. No OCR Python dependency
+   was added.
+3. The optional `testdata/real/` folder from the spec was not created; it is not required by CI and
+   no real photos are available.
+4. Dataset generation is CPU-bound (~8-12 min for 200 images); CI timeout is 30 minutes.
+
+Human checklist: `docs/HUMAN_QUEUE.md` -> "T-03" (1 item: CI job).
+
+---
+
+## T-03 follow-up — CI hash split  (branch: `slice/T-03-synthetic-generator`, commit: d6e41e8)
+
+Status: **DONE** (local; the CI re-run is queued behind the push)
+
+Trigger: the first CI run failed the `synthgen` job at "Generate dataset and verify content hash"
+on both the push and the pull request. Generation completed all 200 samples in 169.7 s, the config
+SHA-256 matched, and only the exact dataset hash differed — exit code 1, no crash, no missing font,
+no dependency or timeout error:
+
+```
+expected 'b8a43a12f4872442bda5b9f83163f95b4d28baf1c830fd0882318d080c97a479'
+got      '19df8617782c670fc74b5a03b085766547ab4829df4dd1cb08985c42636729c8'
+```
+
+Diagnosis: the exact hash includes raw RGB pixels and was pinned on Windows. FreeType glyph
+rasterisation, OpenCV SIMD paths, and last-bit float differences make pixels platform-specific; the
+ground-truth geometry was already quantised (contour 1e-6, mesh 1e-4, sampling 1/64 px), so nothing
+in the generator crashed or timed out.
+
+Changed:
+- `tools/synthgen/hashing.py` — added `sample_platform_sha256` / `platform_dataset_sha256`
+  (config SHA-256 + contour + mesh, each coordinate formatted to 6 decimals, `-0.0` normalised).
+  The exact hash is unchanged.
+- `tools/synthgen/generate.py` — `--per-tier`, `--check-platform-hash`, `--write-platform-hash`;
+  the manifest records a per-sample and an aggregate platform digest.
+- `tools/synthgen/check_determinism.py` (new) — renders 4 samples per tier twice on the same
+  runner and requires identical exact hashes and PNG bytes.
+- `tools/synthgen/expected_platform.json` (new) — committed CI pin
+  `8a7b4796aea36c5d9e6c11d72ac453409868eb0612587474c012e9138356e7f7`.
+- `tools/synthgen/tests/test_synthgen.py` — 4 new tests (below-precision noise ignored, real edits
+  detected, `-0.0`/dtype invariance, aggregate sensitivity).
+- `.github/workflows/ci.yml` — the `synthgen` job now runs `--check-platform-hash` plus the
+  determinism probe; the exact-pixel pin is no longer compared in CI.
+- `tools/synthgen/README.md`, `docs/adr/004-synthetic-generator.md` (amendment) — document which
+  hash is portable and why.
+- `docs/PROGRESS.md` — this entry.
+
+AC results:
+- CI failure diagnosed from the log: **PASS** — complete 200-sample run, matching config hash, only
+  the exact aggregate hash differed.
+- Platform-independent CI check: **PASS (local)** — a fresh full 200-sample run (741.9 s) produced
+  exact `b8a43a12…a479` (unchanged Windows pin) and platform
+  `8a7b4796…e7f7`; the pin was independently re-derived from the previously verified full dataset
+  and both agree.
+- CI determinism, same runner: **PASS** — `check_determinism.py --per-tier 4` printed
+  "12 samples rendered twice, identical hashes and PNG bytes".
+- Exact pixel check kept and documented as platform-specific: **PASS** — `expected_hash.json` is
+  unchanged and `--check-hash` still fails on any real pixel change.
+- Unit tests: **PASS** — 10/10 in 13.085 s (6 existing + 4 new).
+- Baseline numbers unchanged: **PASS** — no change to `render.py`, `warp.py`, `config.py`,
+  `metrics.py`, `harness.py`, `configs/dataset.json`, or `expected_hash.json`.
+
+Gates: Python tests OK (10) | determinism OK (12 samples × 2) | full generator run OK (200 samples,
+both pins reproduced) | Gradle `test` OK (1 JVM test, 201 tasks up-to-date) | `assembleDebug`/lint
+not re-run (no Android or native source touched)
+
+Stubs added: none.
+
+Decisions/ADRs: ADR 004 amendment — CI checks the platform-independent contour/mesh hash; the exact
+RGB pin stays local and platform-specific. This follows the human's preferred approach; no
+alternative design was needed.
+
+Open issues / questions:
+1. **The CI re-run is the final proof** that the platform pin matches on Ubuntu; it needs the push
+   (escalated approval in this session).
+2. CI still renders all 200 images (~170 s there) because the baseline metrics need them; only the
+   hash comparison changed.
+
+Human checklist: re-run the `synthgen` job after the push; expect
+"platform hash check: OK (contour + mesh match tools/synthgen/expected_platform.json)",
+"determinism check: OK (12 samples rendered twice, identical hashes and PNG bytes)", and the same
+baseline table. Stop if either line is missing.
