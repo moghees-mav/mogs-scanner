@@ -38,15 +38,20 @@ class ExifOrientationTest {
 
     @Test
     fun mapsEveryOrientationToItsRotationAndMirror() {
-        // Per the EXIF specification, as applied to a stored (unrotated) buffer.
+        // The pair is applied as "rotate clockwise, then mirror left-right" (see the enum doc), which
+        // is the order `CoordinateMapper` and `PageThumbnails` use. For the two transposing values
+        // that order matters: EXIF 5 (transpose) is 90 + mirror and EXIF 7 (transverse) is 270 +
+        // mirror. The point-level check against cv::imread is
+        // ExifImreadConsistencyTest; the JVM one is
+        // CoordinateMapperTest.everyExifOrientationMapsTheStoredTopLeftQuadrantToItsUprightQuadrant.
         val expected = mapOf(
             1 to (0 to false),
             2 to (0 to true),
             3 to (180 to false),
             4 to (180 to true),
-            5 to (270 to true),
+            5 to (90 to true),
             6 to (90 to false),
-            7 to (90 to true),
+            7 to (270 to true),
             8 to (270 to false),
         )
         for ((value, spec) in expected) {

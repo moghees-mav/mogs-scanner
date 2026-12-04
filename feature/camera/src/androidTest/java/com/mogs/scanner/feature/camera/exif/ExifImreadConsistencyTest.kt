@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 
 /**
  * T-05 AC: prove that `cv::imread`'s EXIF normalization agrees with `ExifOrientation` +
- * `CoordinateMapper`, on orientations 6, 3 and 8.
+ * `CoordinateMapper`, for all eight orientation values.
  *
  * This is the load-bearing assumption of the capture pipeline (ADR 007 section 4.7): the stored
  * JPEG is never rewritten, so if `imread` and the mapper disagreed about orientation, every stored
@@ -26,7 +26,8 @@ import org.junit.runner.RunWith
  * The check has three parts per orientation:
  * 1. the dimensions `imread` returns equal `ExifOrientation.normalizeSize(stored)`;
  * 2. the red marker's cell in `imread`'s output equals the cell the mapper predicts for the same
- *    stored pixel — this is what distinguishes "rotated" from "same size by coincidence";
+ *    stored pixel — this is what distinguishes "rotated" from "same size by coincidence", and it is
+ *    what pins the two transposing values (5 = 90 + mirror, 7 = 270 + mirror);
  * 3. the parsed orientation is the one that was written.
  */
 @RunWith(AndroidJUnit4::class)
@@ -37,7 +38,7 @@ class ExifImreadConsistencyTest {
     @Test
     fun imreadAgreesWithTheExifOrientationAndTheMapper() {
         val cacheDir = File(context.cacheDir, "t05-exif")
-        for (orientation in listOf(6, 3, 8)) {
+        for (orientation in 1..8) {
             val file = TestJpegs.markerJpeg(File(cacheDir, "marker_$orientation.jpg"), orientation)
 
             val parsed = ExifOrientation.fromJpeg(file)

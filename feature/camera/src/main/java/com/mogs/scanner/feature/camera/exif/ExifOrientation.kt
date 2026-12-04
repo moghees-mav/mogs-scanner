@@ -10,7 +10,15 @@ import java.io.RandomAccessFile
  * The capture pipeline writes the JPEG exactly as the camera produced it and never rewrites it, so
  * the orientation tag is the only record of how the stored buffer must be turned to be upright.
  * `cv::imread` applies that tag, which is why this class has to agree with it; the instrumented
- * test in `:feature:camera` proves the agreement for orientations 3, 6 and 8.
+ * test in `:feature:camera` proves the agreement for all eight values against `cv::imread`.
+ *
+ * The two values on each entry are a decomposition of that transform in the order the rest of the
+ * pipeline applies it: **rotate clockwise first, then mirror horizontally** if [isMirrored]
+ * (`CoordinateMapper` `display-normalized` space, `PageThumbnails`). For orientation 5 (transpose)
+ * that is a 90-degree turn followed by a mirror; for 7 (transverse) a 270-degree turn followed by a
+ * mirror. Swapping those two rotations would silently map 5 to 7 and 7 to 5 - checked against
+ * `cv::imread` by `ExifImreadConsistencyTest` and on the JVM by
+ * `CoordinateMapperTest.everyExifOrientationMapsTheStoredTopLeftQuadrantToItsUprightQuadrant`.
  *
  * Parsing is deliberately hand-written: it reads only the marker headers and IFD0, it does not
  * decode pixels, and it never throws on malformed input (a page file is user data; an unreadable
@@ -19,9 +27,9 @@ import java.io.RandomAccessFile
 enum class ExifOrientation(
     /** The raw EXIF tag value, 1..8. */
     val value: Int,
-    /** Clockwise rotation that makes the stored buffer upright. */
+    /** Clockwise rotation applied first, before the optional horizontal mirror. */
     val rotationDegreesClockwise: Int,
-    /** Whether the upright image is the stored buffer mirrored horizontally. */
+    /** Whether the rotated buffer is then mirrored horizontally (left-right). */
     val isMirrored: Boolean,
 ) {
     /** 1: stored buffer is already upright. */
@@ -33,17 +41,17 @@ enum class ExifOrientation(
     /** 3: rotated 180 degrees. */
     ROTATE_180(3, 180, false),
 
-    /** 4: mirrored top-bottom, which is a horizontal mirror plus a half turn. */
+    /** 4: rotated 180 degrees, then mirrored left-right (a top-bottom flip). */
     MIRROR_VERTICAL(4, 180, true),
 
-    /** 5: mirrored left-right then rotated 270 degrees clockwise. */
-    TRANSPOSE(5, 270, true),
+    /** 5: rotated 90 degrees clockwise, then mirrored left-right (transpose). */
+    TRANSPOSE(5, 90, true),
 
     /** 6: rotated 90 degrees clockwise (the common portrait capture of a landscape sensor). */
     ROTATE_90(6, 90, false),
 
-    /** 7: mirrored left-right then rotated 90 degrees clockwise. */
-    TRANSVERSE(7, 90, true),
+    /** 7: rotated 270 degrees clockwise, then mirrored left-right (transverse). */
+    TRANSVERSE(7, 270, true),
 
     /** 8: rotated 270 degrees clockwise. */
     ROTATE_270(8, 270, false),
