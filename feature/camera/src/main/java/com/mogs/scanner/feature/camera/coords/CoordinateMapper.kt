@@ -27,7 +27,6 @@ class CoordinateMapper(
 
     /** Aspect ratio of the upright analysis content: 4:3 stays 4:3, 4:3 rotated by 90 becomes 3:4. */
     val contentAspectRatio: Double = uprightSize(analysis).let { it.first / it.second }
-
     private val uprightWidth: Double = uprightSize(analysis).first
     private val uprightHeight: Double = uprightSize(analysis).second
 
@@ -112,11 +111,7 @@ class CoordinateMapper(
     }
 
     private fun uprightSize(frame: FrameSpec): Pair<Double, Double> =
-        if (frame.rotationDegrees == 90 || frame.rotationDegrees == 270) {
-            frame.cropRect.height to frame.cropRect.width
-        } else {
-            frame.cropRect.width to frame.cropRect.height
-        }
+        uprightSizeOf(frame.cropRect.width, frame.cropRect.height, frame.rotationDegrees)
 
     private fun cropInSensor(frame: FrameSpec): RectD {
         val inverse = frame.sensorToBuffer.inverse()

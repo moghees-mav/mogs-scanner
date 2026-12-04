@@ -68,8 +68,9 @@ sealed interface CameraSessionEvent {
 
 /**
  * Owns the CameraX `UseCaseGroup` for the capture screen: one `Preview`, one `ImageAnalysis` and
- * one `ImageCapture` sharing a single 4:3 `ViewPort`, bound to the caller's lifecycle (spec 2.4,
- * T-05 AC).
+ * one `ImageCapture` sharing a single `ViewPort` whose aspect follows the display orientation
+ * (3:4 on a portrait display, 4:3 on a landscape one), bound to the caller's lifecycle (spec 2.4,
+ * T-05 AC, ADR 007 amendment 6).
  *
  * The instance is deliberately *not* kept in the ViewModel: it holds a surface provider and a
  * `LifecycleOwner`, neither of which may outlive the screen (AGENT_RULES 7). The composable creates
@@ -149,10 +150,13 @@ class CameraSession(
     /**
      * Applies a display rotation to every use case, then rebinds: `ViewPort` rotation is fixed at
      * bind time, so a rotation change is a rebind rather than a field update (T-05 AC: handle
-     * rotation and `targetRotation` updates).
+     * rotation and `targetRotation` updates). The shared viewport's aspect is derived from the new
+     * rotation inside [bindUseCases], so the rebind is what turns a portrait frame into a landscape
+     * one and back (ADR 007 amendment 6.4).
      */
     fun updateTargetRotation(rotation: Int) {
         if (rotation == surfaceRotation) return
+        ViewPortFraming.forDisplayRotation(rotation) // validates before mutating any state
         surfaceRotation = rotation
         preview?.targetRotation = rotation
         analysis?.targetRotation = rotation
@@ -283,7 +287,11 @@ class CameraSession(
                 .setTargetRotation(surfaceRotation)
                 .build()
 
-            val viewPort = ViewPort.Builder(Rational(VIEW_PORT_NUMERATOR, VIEW_PORT_DENOMINATOR), surfaceRotation)
+            val framing = ViewPortFraming.forDisplayRotation(surfaceRotation)
+            val viewPort = ViewPort.Builder(
+                Rational(framing.aspectWidth, framing.aspectHeight),
+                surfaceRotation,
+            )
                 .setScaleType(ViewPort.FILL_CENTER)
                 .build()
             val group = UseCaseGroup.Builder()
@@ -304,7 +312,13 @@ class CameraSession(
                 onEvent(CameraSessionEvent.TorchChanged(state == TorchState.ON))
             }
 
-            val report = buildResolutionReport(previewUseCase, analysisUseCase, captureUseCase, boundCamera)
+            val report = buildResolutionReport(
+                previewUseCase,
+                analysisUseCase,
+                captureUseCase,
+                boundCamera,
+                framing,
+            )
             if (BuildConfig.DEBUG) {
                 report.logLines().forEach { Log.d(TAG, "resolution $it") }
             }
@@ -329,6 +343,7 @@ class CameraSession(
         analysisUseCase: ImageAnalysis,
         captureUseCase: ImageCapture,
         boundCamera: Camera,
+        framing: ViewPortFraming,
     ): ResolutionReport {
         // `getResolutionInfo()` exists on each concrete use case, not on the `UseCase` base class,
         // so the three entries are built explicitly rather than in a loop.
@@ -339,8 +354,9 @@ class CameraSession(
         )
         val sensorRotation = boundCamera.cameraInfo.sensorRotationDegrees
         return ResolutionReport(
-            requested = "requested: 4:3 for all three, capture <= $MAX_CAPTURE_MEGAPIXELS MP; " +
-                "sensor rotation $sensorRotation",
+            requested = "requested: 4:3 sensor buffers for all three, capture <= " +
+                "$MAX_CAPTURE_MEGAPIXELS MP; sensor rotation $sensorRotation",
+            viewport = framing,
             useCases = entries,
         )
     }
@@ -403,8 +419,6 @@ class CameraSession(
 
     companion object {
         private const val TAG = "MogsCamera"
-        private const val VIEW_PORT_NUMERATOR = 4
-        private const val VIEW_PORT_DENOMINATOR = 3
         private const val ANALYSIS_BOUND_WIDTH = 960
         private const val ANALYSIS_BOUND_HEIGHT = 720
         private const val CAPTURE_BOUND_WIDTH = 4000

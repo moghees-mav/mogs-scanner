@@ -41,6 +41,24 @@ data class FrameSpec(
 }
 
 /**
+ * The size of a [width]x[height] rectangle after the clockwise rotation that makes it upright
+ * (ADR 007 section 3.2): 90 and 270 exchange width and height, 0 and 180 do not.
+ *
+ * This is the one definition used by `CoordinateMapper` and by the requested-versus-actual
+ * framing report, so "upright size" cannot mean two different things (ADR 007 amendment 6).
+ */
+fun uprightSizeOf(width: Double, height: Double, rotationDegrees: Int): Pair<Double, Double> {
+    require(rotationDegrees == 0 || rotationDegrees == 90 || rotationDegrees == 180 || rotationDegrees == 270) {
+        "rotationDegrees must be 0/90/180/270, was $rotationDegrees"
+    }
+    return if (rotationDegrees == 90 || rotationDegrees == 270) {
+        height to width
+    } else {
+        width to height
+    }
+}
+
+/**
  * The preview surface the mapper draws into: the `PreviewView` bounds in view pixels.
  *
  * Only `FILL_CENTER` is modelled, which is `PreviewView`'s default and the only scale type this

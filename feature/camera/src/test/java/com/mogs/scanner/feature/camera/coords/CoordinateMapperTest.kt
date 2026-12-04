@@ -141,20 +141,47 @@ class CoordinateMapperTest {
 
     @Test
     fun coverFitCropsTheWiderAxisAndKeepsTheCentreCentred() {
-        // Content 640x480 (4:3) in a 1080x2400 portrait view: cover scale is driven by height.
+        // The production portrait frame (ADR 007 amendment 6): the shared `ViewPort` is 3:4 in the
+        // display frame, the analysis buffer is still 4:3 (640x480), so the runtime crop is the full
+        // buffer and the runtime reports rotation 90. The upright content is therefore 480x640.
+        //   cover scale    = max(1080/480, 2400/640) = max(2.25, 3.75) = 3.75
+        //   scaled content = 480*3.75 x 640*3.75 = 1800x2400
+        //   offsetX        = (1800 - 1080)/2 = 360
+        //   offsetY        = (2400 - 2400)/2 = 0
         val m = CoordinateMapper(
-            analysis = frame(rotation = 0),
-            fullRes = frame(buffer = captureBuffer),
+            analysis = frame(rotation = 90),
+            fullRes = frame(buffer = captureBuffer, rotation = 90),
             view = ViewSpec(1080, 2400),
         )
 
-        assertEquals(5.0, m.viewScale, 1e-12)
+        assertEquals(3.75, m.viewScale, 1e-12)
         assertPointNear(Point2(540.0, 1200.0), m.normalizedToView(Point2(0.5, 0.5)))
         // The content is wider than the view, so the left edge lands left of the view.
-        assertPointNear(Point2(-1060.0, 0.0), m.normalizedToView(Point2(0.0, 0.0)))
-        assertPointNear(Point2(2140.0, 2400.0), m.normalizedToView(Point2(1.0, 1.0)))
+        assertPointNear(Point2(-360.0, 0.0), m.normalizedToView(Point2(0.0, 0.0)))
+        assertPointNear(Point2(1440.0, 2400.0), m.normalizedToView(Point2(1.0, 1.0)))
         assertTrue(m.normalizedToView(Point2(0.0, 0.0)).x < 0.0)
         assertTrue(m.normalizedToView(Point2(1.0, 1.0)).x > 1080.0)
+        // The vertical axis is not cropped at all: the page's full height is on screen (offsetY 0).
+        assertEquals(0.0, m.normalizedToView(Point2(0.0, 0.0)).y, 1e-12)
+        assertEquals(2400.0, m.normalizedToView(Point2(1.0, 1.0)).y, 1e-12)
+    }
+
+    @Test
+    fun portraitViewPortCropIsTheFullFourThreeBufferAndPortraitUpright() {
+        // ADR 007 amendment 6.3 on the phone: the capture buffer is 3264x2448 and the portrait
+        // viewport's crop is the whole buffer (rotation 90 turns the 3:4 display aspect into a 4:3
+        // buffer crop). The upright content is 2448x3264: 3:4 portrait, 100% of the sensor area.
+        val capture = frame(
+            buffer = SizePx(3264, 2448),
+            crop = RectD(0.0, 0.0, 3264.0, 2448.0),
+            rotation = 90,
+        )
+        val m = mapper(analysis = capture, fullRes = capture, view = ViewSpec(1080, 2400))
+
+        assertEquals(3.0 / 4.0, m.contentAspectRatio, 1e-12)
+        assertEquals(SizePx(3264, 2448), m.analysisCropSize)
+        assertPointNear(Point2(1.0, 0.0), m.analysisToNormalized(Point2(0.0, 0.0)))
+        assertPointNear(Point2(0.0, 1.0), m.analysisToNormalized(Point2(3264.0, 2448.0)))
     }
 
     @Test

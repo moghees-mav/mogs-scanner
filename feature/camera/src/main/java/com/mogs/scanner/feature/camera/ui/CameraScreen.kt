@@ -1,6 +1,10 @@
 package com.mogs.scanner.feature.camera.ui
 
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -11,8 +15,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -120,15 +127,43 @@ fun CameraScreen(viewModel: CameraViewModel, modifier: Modifier = Modifier) {
         }
     }
     val session = remember(viewModel, context) { CameraSession(context) { viewModel.onSessionEvent(it) } }
-    val rotation = remember(view, lifecycleOwner) { view.display?.rotation ?: android.view.Surface.ROTATION_0 }
+
+    // The shared viewport follows the display orientation (ADR 007 amendment 6), so the rotation has
+    // to be re-read when the display turns. A `DisplayListener` also covers a rotation that does not
+    // recreate the activity (no `configChanges` today, but the session must not depend on that).
+    val displayManager = remember(context) { context.getSystemService(DisplayManager::class.java) }
+    var displayRotation by remember(view) {
+        mutableIntStateOf(view.display?.rotation ?: Surface.ROTATION_0)
+    }
+    DisposableEffect(displayManager, view) {
+        val manager = displayManager
+        if (manager == null) {
+            onDispose { }
+        } else {
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) = Unit
+
+                override fun onDisplayRemoved(displayId: Int) = Unit
+
+                override fun onDisplayChanged(displayId: Int) {
+                    val display = view.display ?: return
+                    if (display.displayId == displayId) {
+                        displayRotation = display.rotation
+                    }
+                }
+            }
+            manager.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+            onDispose { manager.unregisterDisplayListener(listener) }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, previewView) {
         val surfaceProvider = previewView.surfaceProvider
         session.setMeteringPointFactory(previewView.meteringPointFactory)
-        session.attach(lifecycleOwner, surfaceProvider, rotation)
+        session.attach(lifecycleOwner, surfaceProvider, displayRotation)
         onDispose { session.detach() }
     }
-    LaunchedEffect(rotation) { session.updateTargetRotation(rotation) }
+    LaunchedEffect(displayRotation) { session.updateTargetRotation(displayRotation) }
 
     CameraContent(
         state = state,
@@ -242,9 +277,17 @@ private fun CaptureThumbnail(state: CameraUiState) {
         return
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // The frame takes the upright capture's shape, so a portrait page reads as portrait here
+        // exactly as it does in the preview (ADR 007 amendment 6.4).
+        val uprightAspect = if (summary.normalizedSize.height > 0) {
+            summary.normalizedSize.width.toFloat() / summary.normalizedSize.height.toFloat()
+        } else {
+            1f
+        }
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .height(64.dp)
+                .aspectRatio(uprightAspect)
                 .border(1.dp, Color.White, RoundedCornerShape(4.dp)),
             contentAlignment = Alignment.Center,
         ) {

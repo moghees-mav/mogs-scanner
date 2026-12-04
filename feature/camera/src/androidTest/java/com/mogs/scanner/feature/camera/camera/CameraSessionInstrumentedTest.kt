@@ -11,12 +11,15 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mogs.scanner.feature.camera.coords.SizePx
+import com.mogs.scanner.feature.camera.coords.uprightSizeOf
 import com.mogs.scanner.feature.camera.exif.ExifOrientation
 import com.mogs.scanner.feature.camera.exif.JpegDimensions
 import com.mogs.scanner.feature.camera.permissions.hasCameraPermission
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -27,8 +30,9 @@ import org.junit.runner.RunWith
 /**
  * The end-to-end capture check on a real camera (emulator or device): the production
  * [CameraSession] must bind all three use cases through one shared `ViewPort`, report the sizes the
- * device actually chose, deliver analysis frames, and write a JPEG at
- * `filesDir/pages/<uuid>/original.jpg` whose EXIF orientation the mapper can use.
+ * device actually chose, frame a portrait page portrait on a portrait display, rebind with the
+ * landscape aspect when the display turns, and write a JPEG at `filesDir/pages/<uuid>/original.jpg`
+ * whose EXIF orientation the mapper can use (ADR 007 amendment 6).
  *
  * No window and no `Activity` are involved: the preview surface is a `SurfaceTexture`, which is the
  * same surface contract `PreviewView` implements, so the binding path under test is the production
@@ -54,16 +58,22 @@ class CameraSessionInstrumentedTest {
     }
 
     @Test
-    fun bindsOneSharedViewPortCapturesAJpegAndReportsActualSizes() {
+    fun portraitViewPortCapturesAPortraitPageAndRebindsWithTheLandscapeAspect() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val events = CopyOnWriteArrayList<CameraSessionEvent>()
         val owner = TestLifecycleOwner()
         // LifecycleRegistry enforces the main thread, exactly as it would for a real screen.
         instrumentation.runOnMainSync { owner.start() }
-        val surfaceTexture = SurfaceTexture(0).apply { setDefaultBufferSize(1280, 960) }
-        val surface = Surface(surfaceTexture)
+        val surfaces = mutableListOf<Surface>()
+        val surfaceTextures = mutableListOf<SurfaceTexture>()
         val executor = ContextCompat.getMainExecutor(context)
+        // A fresh SurfaceTexture per request: a rotation rebind asks the provider for a surface
+        // again, and re-providing the released one is not what a real PreviewView does either.
         val surfaceProvider = Preview.SurfaceProvider { request ->
+            val texture = SurfaceTexture(0).apply { setDefaultBufferSize(1280, 960) }
+            val surface = Surface(texture)
+            surfaceTextures.add(texture)
+            surfaces.add(surface)
             request.provideSurface(surface, executor) { }
         }
         val session = CameraSession(context) { events.add(it) }
@@ -88,15 +98,31 @@ class CameraSessionInstrumentedTest {
                 (analysisActual?.width ?: 0) * (analysisActual?.height ?: 0) <= 960 * 720,
             )
 
-            val analysisFrame = awaitFirst<CameraSessionEvent.AnalysisFrame>(events, FRAME_TIMEOUT_MS)
-            val cropAspect = analysisFrame.crop.width / analysisFrame.crop.height
+            // ADR 007 amendment 6: the shared viewport is display-relative, so a portrait display
+            // gets a 3:4 viewport and every use case must frame the page portrait.
+            val portrait = ready.report.viewport
+            assertEquals("viewport width", 3, portrait.aspectWidth)
+            assertEquals("viewport height", 4, portrait.aspectHeight)
+            assertEquals("viewport rotation", Surface.ROTATION_0, portrait.displayRotation)
+            assertTrue("the ROTATION_0 viewport must be portrait", portrait.isPortrait)
+            assertUprightFraming(portrait, ready.report, "portrait")
+
+            // The debug overlay lines carry the same verdict, so a framing bug is visible on screen.
+            val overlay = ready.report.logLines()
             assertTrue(
-                "analysis crop is ${cropAspect}, not 4:3",
-                abs(cropAspect - 4.0 / 3.0) < 0.05 || abs(cropAspect - 3.0 / 4.0) < 0.05,
+                "overlay has no ImageCapture upright crop line: $overlay",
+                overlay.any { it.startsWith("ImageCapture upright crop") },
             )
+            assertFalse("overlay reports a framing mismatch: $overlay", overlay.any { it.contains("MISMATCH") })
+
+            val analysisFrame = awaitFirst<CameraSessionEvent.AnalysisFrame>(events, FRAME_TIMEOUT_MS)
+            val analysisUpright = uprightCropOf(analysisFrame)
             assertTrue(
-                "rotation ${analysisFrame.rotationDegrees} is not a quarter turn",
-                analysisFrame.rotationDegrees in listOf(0, 90, 180, 270),
+                "analysis frame ${analysisFrame.size.width}x${analysisFrame.size.height} crop " +
+                    "${analysisFrame.crop.width}x${analysisFrame.crop.height} rot " +
+                    "${analysisFrame.rotationDegrees} is upright " +
+                    "${analysisUpright.width}x${analysisUpright.height}, not 3:4 portrait",
+                portrait.matches(analysisUpright),
             )
 
             instrumentation.runOnMainSync { session.capture() }
@@ -118,15 +144,23 @@ class CameraSessionInstrumentedTest {
             val upright = orientation.normalizeSize(saved.storedSize.width, saved.storedSize.height)
             assertTrue("upright size is empty", upright.width > 0 && upright.height > 0)
 
-            val storedAspect = largerOverSmaller(saved.storedSize)
+            // The stored buffer stays 4:3; EXIF normalization makes it the portrait page.
             assertTrue(
-                "stored capture is ${saved.storedSize.width}x${saved.storedSize.height}, not 4:3",
-                abs(storedAspect - 4.0 / 3.0) < 0.08,
+                "stored capture ${saved.storedSize.width}x${saved.storedSize.height} is not a 4:3 buffer",
+                abs(saved.storedSize.width * 3 - saved.storedSize.height * 4) <= ROUNDING_UNITS,
+            )
+            assertTrue(
+                "stored ${saved.storedSize.width}x${saved.storedSize.height} EXIF ${orientation.value} " +
+                    "-> upright ${upright.width}x${upright.height} is not portrait",
+                upright.height > upright.width,
+            )
+            assertTrue(
+                "upright capture ${upright.width}x${upright.height} is not 3:4 within rounding",
+                portrait.matchesAspect(upright),
             )
             // The analysis crop and the capture must describe the same field of view: that is the
             // assumption the mapper relies on for "a point in the overlay is the point captured".
-            // Long-over-short is compared because the crop is in buffer orientation while the
-            // capture is in EXIF-upright orientation; a 4:3 field of view is 4/3 either way.
+            // Long-over-short is compared because one is a buffer crop and the other is upright.
             val analysisLongShort = maxOf(analysisFrame.crop.width, analysisFrame.crop.height) /
                 minOf(analysisFrame.crop.width, analysisFrame.crop.height)
             val uprightLongShort = largerOverSmaller(upright)
@@ -136,19 +170,62 @@ class CameraSessionInstrumentedTest {
                 abs(analysisLongShort - uprightLongShort) < 0.1,
             )
 
+            // A display rotation must rebind with the landscape aspect (ADR 007 amendment 6.4).
+            val landscapeStart = events.size
+            instrumentation.runOnMainSync { session.updateTargetRotation(Surface.ROTATION_90) }
+            val landscape = awaitFirst<CameraSessionEvent.Ready>(events, READY_TIMEOUT_MS, landscapeStart)
+            val landscapeFraming = landscape.report.viewport
+            assertEquals("landscape viewport width", 4, landscapeFraming.aspectWidth)
+            assertEquals("landscape viewport height", 3, landscapeFraming.aspectHeight)
+            assertEquals("landscape viewport rotation", Surface.ROTATION_90, landscapeFraming.displayRotation)
+            assertFalse("the ROTATION_90 viewport must not be portrait", landscapeFraming.isPortrait)
+            assertUprightFraming(landscapeFraming, landscape.report, "landscape")
+
             android.util.Log.i(
                 TAG,
-                "REPORT ${ready.report.logLines().joinToString(" | ")}; " +
+                "PORTRAIT ${ready.report.logLines().joinToString(" | ")}; " +
                     "analysis crop ${analysisFrame.crop.width}x${analysisFrame.crop.height} " +
-                    "rot ${analysisFrame.rotationDegrees}; capture stored " +
-                    "${saved.storedSize.width}x${saved.storedSize.height} EXIF ${orientation.value} " +
-                    "-> ${upright.width}x${upright.height}",
+                    "rot ${analysisFrame.rotationDegrees} -> ${analysisUpright.width}x${analysisUpright.height}; " +
+                    "capture stored ${saved.storedSize.width}x${saved.storedSize.height} " +
+                    "EXIF ${orientation.value} -> ${upright.width}x${upright.height}; " +
+                    "LANDSCAPE ${landscape.report.logLines().joinToString(" | ")}",
             )
         } finally {
             instrumentation.runOnMainSync { session.detach() }
-            surface.release()
-            surfaceTexture.release()
+            surfaces.forEach { it.release() }
+            surfaceTextures.forEach { it.release() }
         }
+    }
+
+    /**
+     * Every use case must frame an upright crop of the viewport's aspect in the viewport's
+     * orientation, within one pixel of crop rounding per dimension.
+     */
+    private fun assertUprightFraming(
+        framing: ViewPortFraming,
+        report: ResolutionReport,
+        label: String,
+    ) {
+        for (useCase in report.useCases) {
+            val upright = requireNotNull(useCase.uprightCropSize()) {
+                "$label: ${useCase.useCase} reported no crop/rotation: ${useCase.describe()}"
+            }
+            assertTrue(
+                "$label: ${useCase.useCase} upright crop ${upright.width}x${upright.height} does not " +
+                    "follow the ${framing.aspectWidth}:${framing.aspectHeight} viewport " +
+                    "(${useCase.describe()})",
+                framing.matches(upright),
+            )
+        }
+    }
+
+    private fun uprightCropOf(frame: CameraSessionEvent.AnalysisFrame): SizePx {
+        val (width, height) = uprightSizeOf(
+            frame.crop.width,
+            frame.crop.height,
+            frame.rotationDegrees,
+        )
+        return SizePx(width.roundToInt(), height.roundToInt())
     }
 
     private fun largerOverSmaller(size: SizePx): Double =
@@ -157,14 +234,17 @@ class CameraSessionInstrumentedTest {
     private inline fun <reified T : CameraSessionEvent> awaitFirst(
         events: List<CameraSessionEvent>,
         timeoutMs: Long,
+        startIndex: Int = 0,
     ): T {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val failure = events.filterIsInstance<CameraSessionEvent.Failed>().firstOrNull()
+            val failure = events.drop(startIndex)
+                .filterIsInstance<CameraSessionEvent.Failed>()
+                .firstOrNull()
             if (failure != null) {
                 throw AssertionError("camera session failed: ${failure.message}")
             }
-            events.filterIsInstance<T>().firstOrNull()?.let { return it }
+            events.drop(startIndex).filterIsInstance<T>().firstOrNull()?.let { return it }
             Thread.sleep(POLL_INTERVAL_MS)
         }
         throw AssertionError(
@@ -184,6 +264,12 @@ class CameraSessionInstrumentedTest {
 
     private companion object {
         const val TAG = "MogsCameraTest"
+
+        /**
+         * One pixel of integer crop rounding in width and one in height, in the units of
+         * `width * 3 - height * 4`.
+         */
+        const val ROUNDING_UNITS = 7
 
         // Generous on purpose: the emulator has taken 30 s to complete a capture while its launcher
         // was ANR-ing, and a slow device is exactly what these bounds are for. A timeout here is a

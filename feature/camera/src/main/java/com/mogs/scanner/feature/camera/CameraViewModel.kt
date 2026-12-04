@@ -140,10 +140,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun onCaptureSaved(event: CameraSessionEvent.CaptureSaved) {
         val normalizedSize = event.orientation.normalizeSize(event.storedSize.width, event.storedSize.height)
+        val uprightShape = if (normalizedSize.height > normalizedSize.width) "portrait" else "landscape"
         val debugLines = buildList {
             add(
                 "capture stored ${event.storedSize.width}x${event.storedSize.height}, " +
-                    "EXIF ${event.orientation.value} -> ${normalizedSize.width}x${normalizedSize.height}",
+                    "EXIF ${event.orientation.value} -> ${normalizedSize.width}x${normalizedSize.height} " +
+                    "upright $uprightShape",
             )
             event.captureResolution?.let { add("ImageCapture resolved ${it.width}x${it.height}") }
             add("file ${event.file.absolutePath}")
