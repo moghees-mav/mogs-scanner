@@ -228,7 +228,7 @@ Xiaomi M2101K7BG (sensor 90 deg), full 4:3 capture buffer **3264x2448 = 7,990,27
 
 | Display | R | Before: aspect 4:3 | Before: buffer crop | Before: MP / share | After: aspect 3:4 (portrait) | After: buffer crop | After: MP / share |
 |---|---:|---|---|---:|---|---|---:|
-| portrait (`ROTATION_0`) | 90 | 4:3 -> buffer 3:4 | `2448x1836` vertical fit: h=2448, w=2448*3/4=**1836** | 4,494,816 = **4.49 MP (56.25%)** | 3:4 -> buffer 4:3 | full buffer `3264x2448` | 7,990,272 = **7.99 MP (100%)** |
+| portrait (`ROTATION_0`) | 90 | 4:3 -> buffer 3:4 | `1836x2448`: full height h=2448, w=h*3/4=**1836** | 4,494,816 = **4.49 MP (56.25%)** | 3:4 -> buffer 4:3 | full buffer `3264x2448` | 7,990,272 = **7.99 MP (100%)** |
 | landscape (`ROTATION_90`) | 0 | 4:3 -> buffer 4:3 | full buffer `3264x2448` | 7.99 MP (100%) | 4:3 (unchanged) | full buffer `3264x2448` | 7.99 MP (100%) |
 
 Emulator `Medium_Phone_API_36.1` (sensor 90 deg), full 4:3 capture buffer **1280x960 = 1,228,800 px
@@ -236,7 +236,7 @@ Emulator `Medium_Phone_API_36.1` (sensor 90 deg), full 4:3 capture buffer **1280
 
 | Display | R | Before: buffer crop | Before: MP / share | After: buffer crop | After: MP / share |
 |---|---:|---|---:|---|---:|
-| portrait | 90 | `960x720` (h=960, w=960*3/4=**720**) | 691,200 = **0.69 MP (56.25%)** | full `1280x960` | **1.23 MP (100%)** |
+| portrait | 90 | `720x960`: full height h=960, w=h*3/4=**720** | 691,200 = **0.69 MP (56.25%)** | full `1280x960` | **1.23 MP (100%)** |
 | landscape | 0 | full `1280x960` | 1.23 MP (100%) | full `1280x960` | 1.23 MP (100%) |
 
 The share is `crop width / buffer width` in the portrait cases: `1836/3264 = 720/960 = 0.5625`,
