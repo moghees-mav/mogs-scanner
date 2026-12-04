@@ -840,7 +840,7 @@ Human checklist:
 
 ## T-04c Geometric-fidelity analysis, metric controls and candidate dewarp models  (branch: slice/T-04c-fidelity-analysis, commits: 922371d ADR 006 protocol frozen before measuring, 658e040 analysis + results, 1fc7987 human-queue follow-ups)
 
-Status: **DONE-PENDING-HUMAN** — the analysis is complete and verified; **no candidate was
+Status: **DONE-PENDING-HUMAN** â€” the analysis is complete and verified; **no candidate was
 adopted** under the frozen decision rule, and the human decision (whether to re-open the metric) is
 queued. No C++, JNI, Kotlin or generator change; nothing was ported.
 
@@ -859,7 +859,7 @@ queued. No C++, JNI, Kotlin or generator change; nothing was ported.
    worst-curl heavy samples and an attribution with numbers. Headline: the boundary ring is 11.9%
    of the points but carries 30.8% of the squared error on heavy; the spline boundary deviates from
    the GT border by up to 3.05 px on heavy (mean 0.066 px) with a mixed sign (signed mean -0.017 px,
-   worst outward +2.39 px) — under-sampling, not a one-sided underfit; after a global scale fit the
+   worst outward +2.39 px) â€” under-sampling, not a one-sided underfit; after a global scale fit the
    horizontal-scale error tracks the page's own image compression at r = 0.94-0.999 for every model,
    i.e. the residual is curl/depth, not a mapping bug. C1 removes the vertical non-uniformity almost
    completely (sy span 0.987-1.016 vs C0's 0.807-1.227).
@@ -868,8 +868,8 @@ queued. No C++, JNI, Kotlin or generator change; nothing was ported.
    clean and jittered, 0 failures. C1/C2 cut heavy RMS 26.8% (29.626 -> 21.674) and moderate 44.5%
    (15.673 -> 8.696) versus C0, beat the homography on both, and improve hcv on heavy (0.262 vs
    0.300 / 0.290); C3 is a smaller, v-only gain (26.358). **Decision rule: no candidate meets it.**
-   C1 and C2 fail exactly one of the 16 conditions — moderate/jittered hcv 0.10905 / 0.10885 versus
-   the homography's 0.10667 (C0 0.15268) — and that condition is ring-only: with the ring excluded
+   C1 and C2 fail exactly one of the 16 conditions â€” moderate/jittered hcv 0.10905 / 0.10885 versus
+   the homography's 0.10667 (C0 0.15268) â€” and that condition is ring-only: with the ring excluded
    C1/C2 beat the homography in all four required tier/mode combinations (0.0955/0.0956 vs
    0.0971/0.0973 and 0.2336/0.2345 vs 0.2618). The rule was not loosened. Straightness passes
    everywhere (worst margin -0.014 px).
@@ -894,34 +894,34 @@ queued. No C++, JNI, Kotlin or generator change; nothing was ported.
   over 66/65 samples and the 17-point apparent RMS gain is that exclusion. Editor default should
   stay 9 (T-07); cap the point count (already queued for the next C++ slice).
 - **GT contour on the analytic border (3):** yes, to ~1e-3 px (stored contour max 0.00102 px, mean
-  0.00034 px; 65-pt GT mesh border max 0.00077 px, mean 0.00007 px) — exactly the stored
+  0.00034 px; 65-pt GT mesh border max 0.00077 px, mean 0.00007 px) â€” exactly the stored
   quantisation. The generator is not modified and is not the source of any boundary mismatch.
 
 ### Changed
 
-- `docs/adr/006-fidelity-analysis.md` — new: frozen protocol, decision rule, metric controls,
+- `docs/adr/006-fidelity-analysis.md` â€” new: frozen protocol, decision rule, metric controls,
   candidate maths (C1/C2/C3), error-decomposition protocol, the addenda protocols, the results
   (R1-R5) and the recommendation (R6).
-- `tools/dewarp_ref/fidelity.py` — ring mask/split, per-point residuals, local scale maps, Pearson;
+- `tools/dewarp_ref/fidelity.py` â€” ring mask/split, per-point residuals, local scale maps, Pearson;
   `fidelity_stats` behaviour unchanged.
-- `tools/dewarp_ref/reference_dewarp.py` — extracted `build_boundaries()`/`Boundaries` so every
+- `tools/dewarp_ref/reference_dewarp.py` â€” extracted `build_boundaries()`/`Boundaries` so every
   candidate uses the same spline construction (behaviour identical; the 36 existing tests pass).
-- `tools/dewarp_ref/candidates.py` — new: 4-point double-precision DLT, C1 rectified Coons, C2
+- `tools/dewarp_ref/candidates.py` â€” new: 4-point double-precision DLT, C1 rectified Coons, C2
   rectified-arc-length boundaries, C3 projective v, ruled-only diagnostic, factory.
-- `tools/dewarp_ref/analysis.py` — new: shared per-sample analysis (ring split, boundary mismatch
+- `tools/dewarp_ref/analysis.py` â€” new: shared per-sample analysis (ring split, boundary mismatch
   with signed outward distance, scale maps, generalised jitter, analytic border, summaries).
-- `tools/dewarp_ref/metric_controls.py` — new: the three Step 1 controls.
-- `tools/dewarp_ref/evaluate_candidates.py` — new: all-200 evaluation + the frozen decision rule
+- `tools/dewarp_ref/metric_controls.py` â€” new: the three Step 1 controls.
+- `tools/dewarp_ref/evaluate_candidates.py` â€” new: all-200 evaluation + the frozen decision rule
   (sharded, because this sandbox blocks multiprocessing pipes).
-- `tools/dewarp_ref/decompose_error.py` — new: scale maps, quantiles, correlation, ring split for
+- `tools/dewarp_ref/decompose_error.py` â€” new: scale maps, quantiles, correlation, ring split for
   the three selected heavy samples.
-- `tools/dewarp_ref/evaluate_point_counts.py` — new: 5/9/13/17 points per edge, fold handling, GT
+- `tools/dewarp_ref/evaluate_point_counts.py` â€” new: 5/9/13/17 points per edge, fold handling, GT
   border check.
-- `tools/dewarp_ref/make_contact_sheet.py` — new: the six-row contact sheet.
-- `tools/dewarp_ref/tests/test_fidelity_analysis.py` — new: 26 tests.
-- `tools/dewarp_ref/README.md` — new commands and file table.
-- `.gitignore` — `/tools/dewarp_ref/out/` (analysis output, never committed).
-- `docs/HUMAN_QUEUE.md` — "Review follow-ups for the next C++ slice" (7 items, own commit).
+- `tools/dewarp_ref/make_contact_sheet.py` â€” new: the six-row contact sheet.
+- `tools/dewarp_ref/tests/test_fidelity_analysis.py` â€” new: 26 tests.
+- `tools/dewarp_ref/README.md` â€” new commands and file table.
+- `.gitignore` â€” `/tools/dewarp_ref/out/` (analysis output, never committed).
+- `docs/HUMAN_QUEUE.md` â€” "Review follow-ups for the next C++ slice" (7 items, own commit).
 
 ### Gates
 
