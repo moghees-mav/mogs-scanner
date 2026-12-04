@@ -965,3 +965,169 @@ Also `docs/HUMAN_QUEUE.md` next-C++-slice follow-ups (7 items from the review).
    drawn at flat fractions k/8, so "straight, evenly spaced, axis-aligned" is correct.
 3. **Section 11 second opinion:** review ADR 006 (protocol, results, recommendation) together with
    ADR 005. No code change is requested.
+
+---
+
+# M1 — Core loop
+
+## T-05 CameraX capture  (branch: `slice/T-05-camera-capture`, commits: 421e7f1 feature + unit tests, 5af0965 instrumented tests)
+
+Status: **DONE-PENDING-HUMAN** — every automatable AC is green (JVM tests, emulator instrumented
+tests including a real capture, debug/actual resolution logging on both a phone and the emulator).
+Real-camera behaviour (focus, exposure, torch, rotation, real capture) is **not** verified and is
+queued for the human; the AC for it is explicitly **not** marked done.
+
+### What was built
+
+1. **`CoordinateMapper`** (`:feature:camera`, pure Kotlin, no Android types): buffer -> analysis crop
+   -> display-normalized -> preview/ViewPort and EXIF-normalized full-res, plus the inverse of every
+   path. `ImageInfo.rotationDegrees`, the `ImageProxy` crop rect, `sensorToBufferTransformMatrix`
+   (cross-use-case mapping and reflection detection) and aspect mismatch are all handled explicitly;
+   the maths is written down in ADR 007 section 3 **before** the code, as AGENT_RULES 11 requires.
+   Tests were written first: rotations 0/90/180/270, crop-rect differences, aspect mismatch (4:3 in
+   a 9:16 and in a 2:1 view), mirroring composed with rotation, `sensorToBuffer` scale-only
+   cross-use-case agreement, perspective matrices, and round-trip identity for every pair within
+   1e-6. **Two expectations in my first draft were wrong** (the crop-translation test compared two
+   different crop widths, and the truncation test cut bytes after the APP1 segment); both were
+   corrected with the arithmetic spelled out, not by loosening a tolerance.
+2. **`ExifOrientation` + `JpegDimensions`**: hand-written JPEG/EXIF readers (both TIFF byte orders,
+   all 8 orientation values, missing APP1, truncation, non-JPEG). No `androidx.exifinterface` was
+   added; the orientation value maps to rotation/mirror/size-swap, which is what the mapper needs.
+3. **`CameraSession`**: `Preview` + `ImageAnalysis` + `ImageCapture` in one `UseCaseGroup` with one
+   4:3 `ViewPort` (FILL_CENTER), 12 MP capture cap (bound `4000x3000` = 12.0 MP) with
+   `FALLBACK_RULE_CLOSEST_LOWER`, analysis bounded at 960x720 with closest-lower-then-higher,
+   `STRATEGY_KEEP_ONLY_LATEST`, Y-plane-only analyzer that closes the `ImageProxy` in a `finally`,
+   tap-to-focus with `FocusMeteringAction`, torch, `targetRotation` updates with a rebind, and
+   unbind on detach. Requested vs actual resolutions come from the three use cases'
+   `getResolutionInfo()` (all three exist in 1.7.0, verified with `javap` on the resolved jars, not
+   from memory) plus the live `ImageProxy` and the stored JPEG's own SOF/EXIF.
+4. **Capture**: `filesDir/pages/<uuid>/original.jpg`, written by CameraX itself and never decoded,
+   re-encoded or reoriented. The stored size and EXIF orientation are read back from the file.
+5. **Screen + state**: `CameraViewModel` (`StateFlow`, `AndroidViewModel`, no `Activity`/`View`
+   references) and a minimal Compose screen (preview, shutter, tap-to-focus ring, torch toggle,
+   permission rationale, denied state with an "Open app settings" path, thumbnail-only result, debug
+   text). `:app` now launches on it; the template greeting is gone.
+
+### AC results
+
+- `CoordinateMapper` unit tests, rotations/crops/aspect/mirror/round-trip: **PASS** (24 tests;
+  worst round-trip error ~1e-13, asserted at 1e-6).
+- EXIF reader: **PASS** (10 tests, both byte orders, all 8 values, truncation -> NORMAL).
+- JPEG geometry + thumbnail subsampling: **PASS** (5 tests).
+- `ImageProxy` always closed, including when the callback throws: **PASS** (4 tests on the close
+  seam).
+- Shared `ViewPort` with three use cases bound on a real camera: **PASS** (emulator instrumented
+  test; three `ResolutionInfo` entries, analysis crop 3:4 in buffer = 4:3 upright).
+- Analysis 4:3 at <= 960x720, capture <= 12 MP: **PASS** on the emulator (640x480 crop 360x480;
+  capture 1280x960) and on the phone (960x720 crop 540x720; capture 3264x2448 = 8.0 MP, the largest
+  4:3 size the 3-stream combination supports under the 12 MP cap).
+- Capture to `filesDir/pages/<uuid>/original.jpg`: **PASS** (emulator instrumented capture, stored
+  720x960 with EXIF 6 -> upright 960x720; plus the path-layout test).
+- EXIF consistency against `cv::imread` for orientations 6, 3 and 8: **PASS** (dimensions and marker
+  cell agree; see below).
+- Debug requested-vs-actual text on screen: **PASS** on device (read back with `uiautomator dump`).
+- Real focus/exposure/torch/rotation/capture behaviour: **NEEDS HUMAN** (`docs/HUMAN_QUEUE.md`).
+
+### Verification
+
+```
+Gates: assembleDebug OK | lint OK (0 errors; feature:camera "No issues found") |
+       test OK (44 unit tests: 43 feature:camera + 1 app) | 16 KB check OK (24/24 libraries)
+Instrumented: 5/5 on Medium_Phone_API_36.1 (API 36, x86_64, 4 KB pages)
+```
+
+- Unit tests: `CoordinateMapperTest` 24, `ExifOrientationTest` 10, `JpegGeometryTest` 5,
+  `YPlaneAnalyzerTest` 4. Instrumented: `CameraSessionInstrumentedTest` 1 (33.5 s, real capture),
+  `ExifImreadConsistencyTest` 2, `PageCaptureStoreInstrumentedTest` 2.
+- **The EXIF assumption holds**: the instrumented test writes a real JPEG with orientation 6, 3 and
+  8, and `cv::imread` (debug-only probe in `:core:imaging`) returns exactly the dimensions
+  `ExifOrientation.normalizeSize` predicts and puts the stored top-left marker in the 3x3 cell the
+  mapper predicts. No stop condition was triggered.
+- Red phase was kept local and uncommitted. Native code changed only by a debug-only probe
+  (`MOGS_DIAGNOSTIC_JNI`); the ASan/HWASan leak targets were not re-run because no shared native
+  path changed, and the 16 KB alignment check was re-run (24/24 pass).
+- Emulator (CameraX actually chose): Preview `1280x960` crop `720x960` rot 90; ImageAnalysis
+  `640x480` crop `360x480` rot 90; ImageCapture `1280x960` crop `720x960` rot 90; captured JPEG
+  stored `720x960` EXIF 6 -> `960x720`.
+- Phone **Xiaomi M2101K7BG, Android 12 (SDK 31), arm64-v8a** (`adb -s DAFYWCWGINK78DCA install
+  -r` succeeded; app launched and bound the camera): Preview `1600x1200` crop `900x1200` rot 90;
+  ImageAnalysis `960x720` crop `540x720` rot 90, mean luma 124.9; ImageCapture `3264x2448` crop
+  `1836x2448` rot 90. Available 4:3 JPEG sizes reported by the camera service include
+  `4624x3472` (16 MP, above the cap), `4096x3072`, `4032x3024`, `3280x2464`, `3264x2448`,
+  `2560x1920`, `1920x1440`, `1600x1200`, `1280x960`, `960x720`, `640x480`, `320x240`.
+  CameraX picked `3264x2448`, not the next size up (`3280x2464` or `4032x3024`), which is exactly
+  the OEM behaviour that "never trust the requested size" exists for.
+- **MIUI hid the app's own `Log.d` lines from `adb logcat`** on the phone, so the phone's numbers
+  were read from the on-screen debug overlay (via `uiautomator dump`), which renders the same
+  strings the debug log would contain. Stated rather than glossed: the phone logcat line could not
+  be captured.
+- **Launch destination**: installed and launched on both devices. On the emulator (fresh install,
+  permission not granted) the UI dump shows the rationale screen exactly as written
+  ("Camera access is needed to scan pages" + "Allow camera access"); the activity was
+  `topResumedActivity` with no `FATAL EXCEPTION` in logcat. On the phone the app launched straight
+  into the live preview with the debug overlay, the shutter button and the torch toggle. The
+  emulator's launcher ANR-ed twice during the UI dump (headless + swiftshader after the instrumented
+  run) and its dialog covered the screen; that is emulator health, not the app, and it is why the
+  emulator UI dump needed a `force-stop` of the launcher before it succeeded.
+
+### Changed
+
+- `gradle/libs.versions.toml` — CameraX 1.7.0 (core/camera2/lifecycle/view), concurrent-futures
+  1.3.0, lifecycle-viewmodel (same 2.11.1 pin).
+- `feature/camera/build.gradle.kts` — Compose + activity-compose + CameraX + test deps;
+  `buildConfig` on for the debug flag.
+- `feature/camera/src/main/AndroidManifest.xml` — `CAMERA` permission, optional
+  `android.hardware.camera.any` feature.
+- `feature/camera/src/main/java/.../coords/{Point2,SizePx,RectD,Mat3,FrameSpec,CoordinateMapper}.kt`
+- `feature/camera/src/main/java/.../exif/{ExifOrientation,JpegDimensions}.kt`
+- `feature/camera/src/main/java/.../capture/{PageCaptureStore,PageThumbnails,YPlaneAnalyzer}.kt`
+- `feature/camera/src/main/java/.../camera/{CameraSession,ResolutionReport}.kt`
+- `feature/camera/src/main/java/.../{CameraViewModel}.kt`, `.../ui/{CameraScreen,CameraDebugOverlay}.kt`,
+  `.../permissions/CameraPermissions.kt`
+- `feature/camera/src/test/java/...` — the four JVM test classes above.
+- `feature/camera/src/androidTest/java/...` — the three instrumented test classes + `TestJpegs`.
+- `core/imaging/{build.gradle.kts,src/main/cpp/CMakeLists.txt,src/main/cpp/mogs_jni.cpp}` — debug-only
+  `-DMOGS_BUILD_DIAGNOSTIC_JNI=ON` and the `cv::imread` probe under `#ifdef`.
+- `core/imaging/src/debug/java/.../diag/ImreadProbe.kt` — debug-only Kotlin half.
+- `app/src/main/java/com/mogs/scanner/MainActivity.kt` — the capture screen is the launch
+  destination; the template greeting is removed.
+- `docs/adr/007-camerax-capture.md`, `docs/briefs/T-05.md`, this entry, `docs/HUMAN_QUEUE.md`,
+  `docs/ENVIRONMENT.md`.
+- `docs/PROGRESS.md` — also repaired: it had 19 stray cp1252 bytes and was not valid UTF-8, which
+  made it unreadable by tooling (separate commit 7c9b92b).
+
+### Decisions / notes
+
+- **ADR 007** records the dependency set, licenses, size note (`camera-view` -> `camera-video` ->
+  Guava 32.0.1-android) and the coordinate-space maths.
+- `CameraSession` takes a `Preview.SurfaceProvider` and a `MeteringPointFactory` instead of a
+  `PreviewView`. That is what makes the instrumented test headless (a `SurfaceTexture` is the same
+  surface contract) and keeps a `View` out of anything that could outlive the screen.
+- Coroutines (`StateFlow`) are used through the existing transitive classpath (CameraX/Compose/
+  lifecycle expose `kotlinx-coroutines-core`); no coroutines pin was added, per the approved
+  dependency list. If a future dependency change removes that exposure, an explicit pin needs
+  approval.
+- `Preview` has no separate "requested size" (highest available 4:3 is requested), so its debug line
+  says "4:3 (device default)" and reports the actual `ResolutionInfo` size instead of inventing a
+  request.
+
+### Open issues / questions
+
+1. **Framing orientation (product question).** `ViewPort(4:3, rotation=90)` is interpreted in the
+   display frame, so on a portrait phone the *upright* capture is 4:3 **landscape** (`1836x2448`
+   stored, EXIF 6 -> `2448x1836`). That follows the spec's "request 4:3 for all three", but a page
+   held upright would compose better in a **3:4** ViewPort. Needs the human's judgment on device;
+   nothing changed pending that.
+2. **`camera-view` pulls Guava** (~2.6 MB) through `camera-video`. Acceptable for debug; the
+   release-gate size impact should be re-checked at M1 close (alternatives are in ADR 007).
+3. The analysis crop and the capture share a field of view on both the emulator and the phone
+   (aspect 4:3 after rotation, crop ratio 1:2 of the capture stream), and the instrumented test
+   asserts it, but only one real device has been measured.
+4. Carried from earlier slices: HWASan (arm64) run and the 16 KB *runtime* check on a 16 KB-page
+   device are still open; the camera fragmentation matrix (spec 7) has only Xiaomi coverage so far.
+
+### Human checklist
+
+See `docs/HUMAN_QUEUE.md` (T-05). Short form: permission rationale and denial path, preview
+orientation across rotation, tap-to-focus and its ring, torch on/off, shutter producing a thumbnail
+and a file under `filesDir/pages/<uuid>/original.jpg`, and the 4:3-vs-3:4 framing question above.

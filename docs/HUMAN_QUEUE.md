@@ -135,3 +135,62 @@ Recorded from the ADR 005 / `dewarp.cpp` review (docs only; no code changed in T
    so no native call can use a freed handle.
 7. **Improve the fold-over error message** to mention possibly mirrored or swapped top/bottom edges,
    since a negative area can also mean mirrored input.
+## T-05 — commits 421e7f1 (feature) + 5af0965 (instrumented) — Status: OPEN
+
+Automatable AC are green (44 JVM tests, 5/5 instrumented on the emulator, lint clean, 16 KB
+alignment 24/24). The items below are the camera behaviour that can only be judged on real
+hardware. **Do not clear them from logcat alone.**
+
+1. **Permission rationale, first launch.** Fresh install, launch the app.
+   Expected: a full-screen explanation ("Camera access is needed to scan pages") with one
+   "Allow camera access" button; tapping it shows the system dialog; allowing it shows the live
+   preview with no restart.
+2. **Denied state.** Uninstall/reinstall, launch, tap "Allow camera access", then **Deny** in the
+   system dialog. Then launch again and deny a second time (so Android stops prompting).
+   Expected: after the denial the screen explains the app needs the camera and, once prompts are
+   suppressed, shows "Camera access is off. Enable it in Settings > Apps > MOGS > Permissions >
+   Camera" plus an "Open app settings" button that opens the MOGS app settings page. Granting the
+   camera there and returning to the app shows the preview without reinstalling (the screen
+   re-checks on resume).
+3. **Preview orientation, portrait and landscape.** Hold the phone upright; then rotate to
+   landscape; then back.
+   Expected: the preview stays upright (no 90 degrees rotation, no upside-down image) in both
+   orientations and keeps streaming after each rotation. There may be a brief rebuild flash: the
+   session rebinds because `ViewPort` rotation is fixed at bind time.
+4. **Framing question (needs your judgment).** In portrait, take one capture of an upright A4/Letter
+   sheet filling the frame.
+   Expected/open question: the debug text reports the stored JPEG as landscape with EXIF 6 (e.g.
+   `1836x2448` stored -> `2448x1836` upright on this phone) because the spec asks for a 4:3
+   `ViewPort` in the display frame. Note whether the composed frame wastes space for an upright
+   page and whether a **3:4** `ViewPort` should be the requirement instead (recorded as open issue 1
+   in `docs/PROGRESS.md`). No code change is made pending your call.
+5. **Tap-to-focus.** Tap the preview twice: once on high-contrast text, once on a blank wall.
+   Expected: a white ring appears at the tap point, then turns green when the camera reports focus
+   success and red when it fails; exposure visibly settles. Tapping again while focus is running
+   moves the ring.
+6. **Torch.** Tap "Torch on", then "Torch off".
+   Expected: the LED lights and goes out, the button label follows the actual state (it is driven by
+   `CameraInfo.getTorchState()`, not by the tap), and the preview exposure adapts. On a device with
+   no flash the button is absent.
+7. **Real capture.** Tap "Capture" on a page with visible text.
+   Expected: the shutter takes about a second, a thumbnail of the page appears (upright, not
+   rotated), and the debug text under it shows the stored size, the EXIF value, and
+   `file /data/user/0/com.mogs.scanner/files/pages/<uuid>/original.jpg`.
+   Confirm on the host: `adb shell run-as com.mogs.scanner ls files/pages` lists one UUID directory
+   containing `original.jpg`, and `adb shell run-as com.mogs.scanner du -h
+   files/pages/<uuid>/original.jpg` is a plausible size for the reported resolution (roughly
+   0.1-0.5 bytes/pixel, so ~1-3 MB for 8 MP).
+8. **Background and return.** With the preview live, press Home for ~10 s, then reopen the app;
+   then open recents and swipe the app away.
+   Expected: the camera is released when the app leaves the foreground (the indicator turns off),
+   reopens working, and swiping away does not leave a stuck camera or a crash in
+   `adb logcat -s AndroidRuntime:E`.
+9. **Process death.** With the preview live, enable Developer options > "Don't keep activities",
+   press Home, reopen.
+   Expected: no crash; the preview rebinds (the state intentionally does not persist a capture in
+   progress, and the last thumbnail is not restored).
+10. **OEM coverage (spec 7, still open).** Repeat items 3, 5, 7 on at least one Samsung,
+    one OPPO/Realme and one Transsion device if they are available.
+    Expected: same results, with the reported resolutions recorded per device; any OEM that ignores
+    4:3 or the 12 MP cap will show up in the on-screen requested-vs-actual text and should be
+    reported with that line.
