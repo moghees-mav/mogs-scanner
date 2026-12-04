@@ -1120,11 +1120,12 @@ Instrumented: 5/5 on Medium_Phone_API_36.1 (API 36, x86_64, 4 KB pages)
 
 ### Open issues / questions
 
-1. **Framing orientation (product question).** `ViewPort(4:3, rotation=90)` is interpreted in the
-   display frame, so on a portrait phone the *upright* capture is 4:3 **landscape** (`1836x2448`
-   stored, EXIF 6 -> `2448x1836`). That follows the spec's "request 4:3 for all three", but a page
-   held upright would compose better in a **3:4** ViewPort. Needs the human's judgment on device;
-   nothing changed pending that.
+1. ~~**Framing orientation (product question).**~~ **Resolved 2026-12-04** by ADR 007 amendment 6:
+   the shared `ViewPort` is now 3:4 on a portrait display and 4:3 on a landscape one, so an upright
+   phone frames an upright portrait page. The old measurement is kept below as the "before" number:
+   `ViewPort(4:3, rotation=90)` was interpreted in the display frame, so on a portrait phone the
+   *upright* capture was 4:3 landscape (`1836x2448` stored, EXIF 6 -> `2448x1836`) and used 56.25%
+   of the capture buffer. The follow-up entry at the end of this section has the after numbers.
 2. **`camera-view` pulls Guava** (~2.6 MB) through `camera-video`. Acceptable for debug; the
    release-gate size impact should be re-checked at M1 close (alternatives are in ADR 007).
 3. The analysis crop and the capture share a field of view on both the emulator and the phone
@@ -1137,4 +1138,176 @@ Instrumented: 5/5 on Medium_Phone_API_36.1 (API 36, x86_64, 4 KB pages)
 
 See `docs/HUMAN_QUEUE.md` (T-05). Short form: permission rationale and denial path, preview
 orientation across rotation, tap-to-focus and its ring, torch on/off, shutter producing a thumbnail
-and a file under `filesDir/pages/<uuid>/original.jpg`, and the 4:3-vs-3:4 framing question above.
+and a file under `filesDir/pages/<uuid>/original.jpg`, and holding the phone upright **and** sideways
+with a real page. The 4:3-vs-3:4 framing question is resolved (ADR 007 amendment 6).
+
+## T-05 follow-up — Portrait framing on a portrait display (ADR 007 amendment 6)  (branch: `slice/T-05-camera-capture`, commits: f9a05b3 ADR amendment, 75d3b46 EXIF/thumbnail fix, 87ca2bd viewport framing)
+
+Status: **DONE-PENDING-HUMAN** — the framing change is green in every automatable gate, the emulator
+instrumented suite covers it against a real camera, and the phone reports the new crops in both
+display rotations. A physical book page and a shutter tap on the phone remain human checks.
+
+### The decision (open issue 1)
+
+The `ViewPort` must follow the display orientation: upright portrait phone -> upright portrait
+preview and capture. The aspect is now **3:4** at display rotation 0/180 and **4:3** at 90/270, with
+`FILL_CENTER`, the same shared `ViewPort` for all three use cases, and the `ResolutionSelector`s
+untouched (4:3 sensor buffers, ~12 MP cap, closest-lower fallback). The reasoning, the CameraX
+mechanism and the arithmetic were written into ADR 007 section 6 **before** the code changed.
+
+Why the old constant was wrong, verified in the pinned `camera-core-1.7.0` rather than from memory:
+`ViewPorts.calculateViewPortRects` receives `cameraInfo.getSensorRotationDegrees(viewPort.rotation)`
+and applies `ImageUtil.getRotatedAspectRatio` to the display aspect (inverted for 90/270) before
+fitting the largest rect of that aspect into the sensor rect. A 4:3 *display* aspect on a
+90-degree-mounted sensor is therefore a 3:4 *buffer* crop, i.e. a landscape upright frame.
+
+### Sensor-area use, before -> after (the addendum asks for capture MP vs full 4:3 output MP)
+
+"Full 4:3 output" is the `ImageCapture` buffer the 12 MP-capped 4:3 selector resolves; the stored
+JPEG is the viewport crop of that buffer. Share = crop width / buffer width in portrait.
+
+| device | display | full 4:3 output | before: capture | before share | after: capture | after share |
+|---|---|---|---:|---:|---:|---:|
+| phone M2101K7BG | portrait (rot 0) | 3264x2448 = **7.99 MP** | 1836x2448 = **4.49 MP** | **56.25%** | 3264x2448 = **7.99 MP** | **100%** |
+| phone M2101K7BG | landscape (rot 90) | 3264x2448 = 7.99 MP | 3264x2448 = 7.99 MP | 100% | 3264x2448 = 7.99 MP | 100% |
+| emulator API 36 | portrait (rot 0) | 1280x960 = **1.23 MP** | 720x960 = **0.69 MP** | **56.25%** | 1280x960 = **1.23 MP** | **100%** |
+| emulator API 36 | landscape (rot 90) | 1280x960 = 1.23 MP | 1280x960 = 1.23 MP | 100% | 1280x960 = 1.23 MP | 100% |
+
+The portrait share is `2448/3264` and `960/1280` = **0.5625**: a 3:4 rect inside a 4:3 buffer keeps
+the full height and loses 25% of the width. In the new portrait configuration the buffer crop is the
+full 4:3 frame, so the captured sensor area equals the landscape case (the same 4:3 sensor area) and
+only the presentation rotates. The upright sizes are portrait: phone 2448x3264, emulator 960x1280.
+
+### Requested vs actual, measured this session (all three use cases, portrait)
+
+Emulator `Medium_Phone_API_36.1` (API 36, x86_64, sensor rotation 90), portrait (`ROTATION_0`),
+from the instrumented session report:
+
+| use case | requested | actual buffer | crop | rot | upright crop | share of buffer |
+|---|---|---|---|---|---:|---:|
+| Preview | 4:3 (device default) | 1280x960 | **1280x960** | 90 | 960x1280 | 100% |
+| ImageAnalysis | 4:3 <= 960x720 | 640x480 | **640x480** | 90 | 480x640 | 100% |
+| ImageCapture | 4:3 <= 4000x3000 | 1280x960 | **1280x960** | 90 | 960x1280 | 100% |
+
+The captured JPEG: stored **1280x960**, EXIF **6**, upright **960x1280** (portrait). After the same
+session's `ROTATION_90` rebind the report is viewport 4:3 at display rotation 90 with all three
+crops full-buffer `rot 0` (upright 1280x960 / 640x480 / 1280x960): a rotation change rebinds with the
+new aspect.
+
+Phone Xiaomi M2101K7BG (Android 12, SDK 31, arm64-v8a, sensor rotation 90), read from the debug
+overlay with `uiautomator dump` (MIUI hides the app's own `Log.d`):
+
+| display | use case | requested | actual buffer | crop | rot | upright crop |
+|---|---|---|---|---|---:|---|
+| portrait (rot 0) | Preview | 4:3 (device default) | 1600x1200 | **1600x1200** | 90 | 1200x1600 |
+| portrait (rot 0) | ImageAnalysis | 4:3 <= 960x720 | 960x720 | **960x720** | 90 | 720x960 |
+| portrait (rot 0) | ImageCapture | 4:3 <= 4000x3000 | 3264x2448 | **3264x2448** | 90 | 2448x3264 |
+| landscape (rot 90) | Preview | 4:3 (device default) | 1600x1200 | 1600x1200 | 0 | 1600x1200 |
+| landscape (rot 90) | ImageAnalysis | 4:3 <= 960x720 | 960x720 | 960x720 | 0 | 960x720 |
+| landscape (rot 90) | ImageCapture | 4:3 <= 4000x3000 | 3264x2448 | 3264x2448 | 0 | 3264x2448 |
+
+Before this change the same phone reported `Preview crop 900x1200`, `ImageAnalysis crop 540x720`,
+`ImageCapture crop 1836x2448` (all 56.25%), i.e. a 3:4 slice of each 4:3 buffer. The landscape run
+was taken after the app was already bound in portrait (forced with `wm user-rotation lock 1`), so it
+also demonstrates the runtime rebind on the phone, not just a fresh bind. The overlay printed
+`matches` for every line in both rotations and no `MISMATCH`.
+
+### Changed
+
+- `docs/adr/007-camerax-capture.md` — **section 6 amendment** (decision, verified mechanism, area
+  arithmetic, consequences, rejected alternatives), written before the code.
+- `feature/camera/src/main/java/.../camera/ViewPortFraming.kt` (new) — Android-free framing type:
+  display rotation -> 3:4 or 4:3, orientation/aspect checks with a one-pixel rounding tolerance
+  (`aspectWidth + aspectHeight` units), and the human-readable verdict strings.
+- `.../camera/CameraSession.kt` — the shared `ViewPort` is built from
+  `ViewPortFraming.forDisplayRotation(surfaceRotation)`; the report carries the framing.
+- `.../camera/ResolutionReport.kt` — the viewport plus each use case's upright crop and a
+  `matches`/`MISMATCH` verdict, so the debug overlay is the proof on screen.
+- `.../coords/FrameSpec.kt`, `.../coords/CoordinateMapper.kt` — one shared `uprightSizeOf` helper
+  instead of two copies of the rotation rule.
+- `.../ui/CameraScreen.kt` — `DisplayManager.DisplayListener` tracks the display rotation so a change
+  rebinds (and the aspect follows); the thumbnail frame takes the upright capture's aspect.
+- `.../CameraViewModel.kt` — the capture debug line states whether the upright page is portrait.
+- `.../capture/PageThumbnails.kt` — applies `ExifOrientation` (rotate, then mirror) to the
+  **downsampled** bitmap only, so the thumbnail is upright and portrait-shaped.
+- `.../exif/ExifOrientation.kt` — **fix:** values 5 (transpose) and 7 (transverse) had their rotations
+  swapped for the pipeline's "rotate, then mirror" order. Found while testing the thumbnail: an
+  independent `cv2.imread` probe puts a stored top-left marker in TL/TR/BR/BL for values 1..8, while
+  the old pair mapped 5 -> BR and 7 -> TL. Now 5 = 90 + mirror, 7 = 270 + mirror. The shipping path
+  (back camera, EXIF 6) is unaffected; the mirrored path is now correct instead of untested.
+- Tests: `ViewPortFramingTest` (new, 9 tests), `ExifOrientationMappingTest` (new, 2 tests),
+  `PageThumbnailsInstrumentedTest` (new, 2 tests), `CoordinateMapperTest` (+2, one expectation
+  rewritten with its arithmetic), `ExifOrientationTest` (5/7 table corrected),
+  `ExifImreadConsistencyTest` (widened from 3/6/8 to all eight values),
+  `CameraSessionInstrumentedTest` (portrait framing for all three use cases, the overlay verdict,
+  the EXIF-normalized portrait capture, and the landscape rebind).
+
+### AC results
+
+- Shared `ViewPort` is display-relative (3:4 portrait, 4:3 landscape): **PASS** — `ViewPortFramingTest`
+  9/9; the emulator and phone reports above show `viewport 3:4 at display rotation 0` with every
+  upright crop 3:4 portrait and `matches`.
+- Portrait preview/analysis/capture crops are portrait-shaped and 3:4 within rounding: **PASS** —
+  emulator `960x1280` / `480x640` / `960x1280` (all `|w*4 - h*3| = 0`), phone `1200x1600` / `720x960` /
+  `2448x3264` (all exactly 3:4). Instrumented assertion on the camera, not just a unit test.
+- Stored capture upright is portrait after EXIF normalization: **PASS (emulator)** — stored
+  `1280x960`, EXIF 6 -> `960x1280`; the test also checks the stored buffer is 4:3 (one pixel of
+  rounding) and the upright shape is 3:4. Phone: crop measured `3264x2448` (the region the capture
+  writes); a shutter tap is a human item (see open issues).
+- A rotation change rebinds with the new aspect: **PASS** — instrumented `ROTATION_90` rebind within
+  the session (4:3 landscape, all crops full-buffer `rot 0`), and the phone's overlay switched from
+  the portrait to the landscape report on a running session.
+- `ResolutionSelector` unchanged (4:3, ~12 MP cap, closest-lower): **PASS** — the requested strings
+  and the actual capture sizes are the same as before (`3264x2448` phone, `1280x960` emulator);
+  only the crop changed.
+- `CoordinateMapperTest` expectations updated, no tolerance loosened: **PASS** — the portrait cover
+  fit is now `scale = max(1080/480, 2400/640) = 3.75`, offsets `-360/0`, edges `(-360,0)` and
+  `(1440,2400)`; the arithmetic is in the test.
+- Thumbnail upright for every EXIF value: **PASS** — `PageThumbnailsInstrumentedTest` 2/2, the red
+  marker's quadrant matches `cv::imread` for orientations 1..8; `ExifImreadConsistencyTest` all eight.
+- Orientation and screen lock audit (addendum 1): **PASS** — no `android:screenOrientation`,
+  `configChanges`, or `setRequestedOrientation` anywhere in the app or feature manifests
+  (`grep` over the repository: no matches), and none was added. Both devices' manifests allow all
+  rotations; the app follows the display rotation.
+
+### Gates
+
+```
+assembleDebug OK | lint OK (app: 0 errors, 6 pre-existing version warnings;
+                      feature:camera: "No issues found")
+test OK (55 feature:camera + 1 app unit tests, 0 failures)
+instrumented OK (7/7 on emulator-5554, API 36, x86_64)
+16 KB check OK (24/24 packaged libraries, ELF64 PT_LOAD align 0x4000)
+```
+
+- Emulator instrumented: `CameraSessionInstrumentedTest` 1 (14.2 s incl. capture and rebind),
+  `PageThumbnailsInstrumentedTest` 2, `ExifImreadConsistencyTest` 2, `PageCaptureStoreInstrumentedTest`
+  2. Run with `ANDROID_SERIAL=emulator-5554` so the phone is not a factor (see open issue 1).
+- The phone *app* build installed and ran with `adb -s DAFYWCWGINK78DCA install -r` and was measured
+  from the overlay in both rotations.
+
+### Open issues / questions
+
+1. **The phone cannot run the instrumented suite in this environment.** MIUI rejects installing a
+   new test package: `INSTALL_FAILED_USER_RESTRICTED` via `adb install`, and the Gradle test engine's
+   `INSTALL_GRANT_RUNTIME_PERMISSIONS` install fails with a `SecurityException`. With the phone
+   attached, `:feature:camera:connectedDebugAndroidTest` therefore exits non-zero (the emulator's 7
+   tests still pass) unless `ANDROID_SERIAL=emulator-5554` is set. App APK updates install fine. Not
+   a code problem; recorded in `docs/ENVIRONMENT.md`.
+2. **The phone's stored JPEG for the new framing is not measured.** MIUI also blocks input
+   injection (`input tap/keyevent` -> `INJECT_EVENTS`), so the shutter could not be tapped. The crop
+   is measured and the emulator proves stored == crop; the human checklist asks for the real page
+   photo and the thumbnail check.
+3. **Sensor mounts of 0/180 degrees** would get a 3:4 crop of the 4:3 buffer in portrait (56.25%
+   area) - still correctly oriented, but not the full frame. Both measured devices are 90-degree
+   mounts, where the crop is the full sensor. Nothing to fix unless a tablet-class device is in
+   scope.
+4. **The EXIF 5/7 fix touches `CoordinateMapper`'s mirrored path**, a Section 11 high-risk component.
+   It is covered on the JVM (`ExifOrientationMappingTest`) and on device against `cv::imread`
+   (`ExifImreadConsistencyTest`, all eight values), but it deserves the second-opinion review.
+5. Carried from earlier slices: HWASan (arm64) and the 16 KB *runtime* check on a 16 KB-page device.
+
+### Human checklist
+
+`docs/HUMAN_QUEUE.md` -> "T-05" (framing question removed; upright-hold, sideways-hold and real-page
+thumbnail steps added).
