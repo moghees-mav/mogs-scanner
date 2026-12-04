@@ -31,6 +31,9 @@ android {
                     // Build the ASan/HWASan leak-test executables on every dev build; they are
                     // not packaged into the APK.
                     arguments.add("-DMOGS_BUILD_SANITIZER_TESTS=ON")
+                    // T-05: cv::imread probe for the instrumented EXIF-consistency test. Debug
+                    // only; the release .so has neither the symbol nor the Kotlin wrapper.
+                    arguments.add("-DMOGS_BUILD_DIAGNOSTIC_JNI=ON")
                 }
             }
         }
