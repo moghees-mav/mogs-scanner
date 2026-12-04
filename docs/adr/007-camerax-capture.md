@@ -152,3 +152,146 @@ asserted by a unit test instead of by comment.
   capture frame cover the same field of view. The mapper is correct per-frame regardless, but a
   shared FOV is what makes "a point in the analysis overlay is the same point in the capture".
 - `camera-view`'s transitive Guava is the only size concern; flagged for the release gate.
+
+## 6. Amendment 2026-12-04 — the shared `ViewPort` aspect follows the display orientation
+
+Status: decided by the human before this amendment was written and before any code changed
+(the resolution of T-05 open issue 1). Section 3.4 above describes the mapper and is unchanged;
+this amendment changes only how the one shared `ViewPort` is configured.
+
+### 6.1 Decision
+
+The shared `ViewPort` aspect is **display-relative**:
+
+| Display rotation (`Surface.*`) | ViewPort aspect (width:height) | Upright frame |
+|---|---|---|
+| `ROTATION_0` (portrait), `ROTATION_180` | **3:4** | portrait |
+| `ROTATION_90`, `ROTATION_270` (landscape) | **4:3** | landscape |
+
+So an upright portrait phone produces an upright portrait-shaped preview **and** capture, and a
+landscape phone produces a landscape one. Everything else stays as T-05 shipped it:
+
+- `ResolutionSelector` still requests the 4:3 sensor aspect for all three use cases, still capped at
+  ~12 MP with `FALLBACK_RULE_CLOSEST_LOWER` for capture (and the 960x720 analysis bound with
+  `CLOSEST_LOWER_THEN_HIGHER`). Only the *crop* orientation changes, not the requested buffers.
+- One `ViewPort` is still shared by `Preview`, `ImageAnalysis` and `ImageCapture`.
+- `FILL_CENTER` is unchanged.
+
+The requirement is the same sensor area in both orientations: the full 4:3 sensor aspect, with only
+its orientation changed. Section 6.3 shows that this is exactly what happens, and why the old 4:3
+constant did *not* do that on a portrait phone.
+
+### 6.2 Why the old constant was wrong, verified in the pinned sources
+
+`ViewPort.GetAspectRatio()` is documented as being relative to the ViewPort rotation, and the
+pinned `camera-core-1.7.0` implements it that way, but the mechanism is one step more subtle than
+"the crop is the display aspect". Verified by decompiling the resolved AAR
+(`javap -p -c` on `camera-core-1.7.0.aar`, classes `androidx.camera.core.internal.ViewPorts` and
+`androidx.camera.core.internal.CameraUseCaseAdapter`):
+
+```
+CameraUseCaseAdapter:
+  ViewPorts.calculateViewPortRects(
+      sensorRect,
+      isFrontCamera,
+      viewPort.getAspectRatio(),
+      cameraInfo.getSensorRotationDegrees(viewPort.getRotation()),   // <- buffer->display rotation
+      viewPort.getScaleType(), viewPort.getLayoutDirection(), streamSpecs)
+
+ViewPorts.calculateViewPortRects:
+  rotatedAspect = ImageUtil.getRotatedAspectRatio(rotationDegrees, displayAspect)
+  cropInSensor  = getScaledRect(intersectionOfBufferRects, rotatedAspect, scaleType, ...)
+  // then each buffer rect = inverse(that use case's sensor->buffer matrix) * cropInSensor
+
+ImageUtil.getRotatedAspectRatio: 1/aspect when rotation is 90 or 270, else aspect.
+```
+
+So with `R` = the rotation CameraX computes from the ViewPort rotation (the same value
+`ImageInfo.getRotationDegrees()` and `ResolutionInfo.getRotationDegrees()` report):
+
+```
+buffer crop aspect = R in {90,270} ? 1/displayAspect : displayAspect
+```
+
+That is correct geometry - a rect with display aspect `A` that has been rotated by 90 degrees has
+buffer aspect `1/A` - and it is why the old constant `4:3` at `ROTATION_0` produced a **3:4 buffer
+crop**, whose upright image is 4:3 *landscape*. On the phone that was
+`1836x2448` stored, EXIF 6 -> `2448x1836` upright: a landscape page composed on a portrait screen.
+
+### 6.3 Sensor-area arithmetic (before -> after)
+
+"Full 4:3 output" is the `ImageCapture` buffer CameraX resolves for the 12 MP-capped 4:3 selector
+(the crop is taken from that buffer). Both target devices have a 90-degree sensor mount, so in
+portrait `R = 90` and in landscape `R = 0`.
+
+Xiaomi M2101K7BG (sensor 90 deg), full 4:3 capture buffer **3264x2448 = 7,990,272 px = 7.99 MP**:
+
+| Display | R | Before: aspect 4:3 | Before: buffer crop | Before: MP / share | After: aspect 3:4 (portrait) | After: buffer crop | After: MP / share |
+|---|---:|---|---|---:|---|---|---:|
+| portrait (`ROTATION_0`) | 90 | 4:3 -> buffer 3:4 | `2448x1836` vertical fit: h=2448, w=2448*3/4=**1836** | 4,494,816 = **4.49 MP (56.25%)** | 3:4 -> buffer 4:3 | full buffer `3264x2448` | 7,990,272 = **7.99 MP (100%)** |
+| landscape (`ROTATION_90`) | 0 | 4:3 -> buffer 4:3 | full buffer `3264x2448` | 7.99 MP (100%) | 4:3 (unchanged) | full buffer `3264x2448` | 7.99 MP (100%) |
+
+Emulator `Medium_Phone_API_36.1` (sensor 90 deg), full 4:3 capture buffer **1280x960 = 1,228,800 px
+= 1.23 MP**:
+
+| Display | R | Before: buffer crop | Before: MP / share | After: buffer crop | After: MP / share |
+|---|---:|---|---:|---|---:|
+| portrait | 90 | `960x720` (h=960, w=960*3/4=**720**) | 691,200 = **0.69 MP (56.25%)** | full `1280x960` | **1.23 MP (100%)** |
+| landscape | 0 | full `1280x960` | 1.23 MP (100%) | full `1280x960` | 1.23 MP (100%) |
+
+The share is `crop width / buffer width` in the portrait cases: `1836/3264 = 720/960 = 0.5625`,
+because a 3:4 rect inside a 4:3 buffer keeps the full height and loses 25% of the width. In the
+new portrait configuration the buffer crop is exactly the buffer (4:3), so the whole sensor frame -
+the same 4:3 sensor area as landscape - is captured and merely presented upright. The upright size
+is portrait on both devices: phone `2448x3264`, emulator `960x1280`.
+
+The analysis and preview streams follow the same rule on their own buffers (analysis requested
+4:3 <= 960x720; preview 4:3 at the device default): their crops used to be 3:4-in-buffer
+(56.25% of the analysis buffer, the `360x480` / `540x720` and `900x1200` crops recorded in
+`docs/PROGRESS.md`) and are now the full 4:3 buffers, upright 3:4. This also removes the old
+"crop ratio 1:2 of the capture stream" observation: analysis, preview and capture now share the
+full 4:3 field of view.
+
+### 6.4 Consequences
+
+1. **Capture resolution is unchanged, crop is not.** The selector still resolves the same 4:3
+   buffer (phone `3264x2448`, emulator `1280x960`); the stored JPEG is now that full buffer instead
+   of a 3:4 slice of it, and its EXIF orientation (6 on both devices in portrait) is unchanged. So
+   "capture megapixels" rises from 4.49 to 7.99 MP on the phone and 0.69 to 1.23 MP on the emulator
+   in portrait, with the same 12 MP cap and no resampling - the pixels are the sensor's own.
+2. **Rotation must rebind.** `ViewPort` rotation is fixed at bind time, so the aspect is computed
+   from the target rotation inside `bindUseCases()`; a rotation change already called
+   `updateTargetRotation()` -> `rebind()`, and with the aspect derived there the new bind uses the
+   new aspect. The screen additionally tracks `DisplayManager.DisplayListener.onDisplayChanged` so
+   a rotation that does not recreate the activity still rebinds.
+3. **Rounding.** The crop rect is integer pixels (`RectF.round`), so an upright crop may miss
+   `w*aspectHeight - h*aspectWidth == 0` by at most one pixel per dimension. The framing check
+   therefore allows `aspectWidth + aspectHeight` units (= 7 for 3:4), which is exactly one pixel of
+   rounding on each side, and no more. The tolerance is *not* loosened for aspect mismatch: the
+   same check is used by the debug overlay text and by the instrumented test.
+4. **Thumbnail.** With the upright capture now portrait, the thumbnail must show the page the same
+   way up as the preview. `PageThumbnails` applies `ExifOrientation` (rotate and, for mirrored
+   values, flip) to the **already downsampled** bitmap only - never a full-resolution decode
+   (AGENT_RULES 7) - and the thumbnail frame takes the upright capture's aspect instead of a square.
+   This is the same requirement as the preview: what the user sees is the upright page.
+5. **No coordinate-mapping change.** `CoordinateMapper` already derives the upright content from
+   the crop rect and `rotationDegrees`; only its test fixtures/expectations that modelled a
+   landscape-shaped upright frame in a portrait view change, with the arithmetic shown
+   (`CoordinateMapperTest.coverFitCropsTheWiderAxisAndKeepsTheCentreCentred`).
+6. **Landscape is unchanged** on both devices (4:3 upright -> 4:3), so the old landscape numbers
+   stay comparable in `docs/PROGRESS.md`.
+
+### 6.5 Alternatives rejected
+
+- **A separate portrait-only `ViewPort` without rotation awareness.** `ViewPort` rotation is fixed
+  at bind time, so a fixed 3:4 aspect would be a 3:4 *display* frame in landscape too - a portrait
+  frame on a landscape phone, exactly the bug being fixed, mirrored.
+- **Requesting 3:4 resolutions instead of 4:3.** The cameras' 3:4 modes are the same buffers
+  reported as portrait sizes; on several OEMs they are absent or differ from the 4:3 list. The spec,
+  the 12 MP cap and the resolution selector stay 4:3 so the crop is a pure orientation choice.
+- **Cropping in the mapper instead of in the `ViewPort`.** Cropping after capture would either
+  throw away sensor rows (worse area use, more resampling) or keep a landscape JPEG and let every
+  downstream slice rotate it. The `ViewPort` is the one place CameraX applies the same crop to all
+  three use cases.
+- **A second `ViewPort` per orientation.** Would break the shared-crop guarantee that the analysis
+  overlay and the capture describe the same field of view.
