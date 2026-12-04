@@ -135,3 +135,78 @@ Recorded from the ADR 005 / `dewarp.cpp` review (docs only; no code changed in T
    so no native call can use a freed handle.
 7. **Improve the fold-over error message** to mention possibly mirrored or swapped top/bottom edges,
    since a negative area can also mean mirrored input.
+## T-05 — commits 421e7f1 (feature) + 5af0965 (instrumented) + 87ca2bd (portrait framing) — Status: OPEN
+
+Automatable AC are green (55 feature:camera JVM tests, 7/7 instrumented on the emulator, lint clean,
+16 KB alignment 24/24) and the portrait framing is measured on the phone in both display rotations.
+The items below are the camera behaviour that can only be judged on real hardware with a real page.
+**Do not clear them from logcat alone.**
+
+1. **Permission rationale, first launch.** Fresh install, launch the app.
+   Expected: a full-screen explanation ("Camera access is needed to scan pages") with one
+   "Allow camera access" button; tapping it shows the system dialog; allowing it shows the live
+   preview with no restart.
+2. **Denied state.** Uninstall/reinstall, launch, tap "Allow camera access", then **Deny** in the
+   system dialog. Then launch again and deny a second time (so Android stops prompting).
+   Expected: after the denial the screen explains the app needs the camera and, once prompts are
+   suppressed, shows "Camera access is off. Enable it in Settings > Apps > MOGS > Permissions >
+   Camera" plus an "Open app settings" button that opens the MOGS app settings page. Granting the
+   camera there and returning to the app shows the preview without reinstalling (the screen
+   re-checks on resume).
+3. **Preview orientation, portrait and landscape.** Hold the phone upright; then rotate to
+   landscape; then back.
+   Expected: the preview stays upright (no 90 degrees rotation, no upside-down image) in both
+   orientations and keeps streaming after each rotation. The debug text starts with
+   `viewport 3:4 at display rotation 0 (portrait frame)` when upright and
+   `viewport 4:3 at display rotation 90 (landscape frame)` when sideways. There may be a brief
+   rebuild flash: the session rebinds because the `ViewPort` aspect and rotation are fixed at bind
+   time (ADR 007 amendment 6).
+4. **Photograph a real book page held upright (new).** With the phone upright (portrait), photograph
+   a real book page held upright so it fills the frame, then confirm the thumbnail is upright and
+   fills the frame sensibly.
+   Expected: the preview is portrait-shaped and the page appears upright with no stretching; the
+   debug text shows `viewport 3:4 at display rotation 0 (portrait frame)` and `matches` for
+   Preview, ImageAnalysis and ImageCapture; after the shutter the thumbnail is **upright** and its
+   frame is portrait-shaped (taller than wide), and it **fills the frame sensibly** (the page edges
+   are inside the thumbnail, not letterboxed into a sliver or stretched).
+5. **Sideways holding, real page (new).** Turn the phone to landscape, hold it with the page still
+   upright in front of you (both landscape directions), and photograph the page once.
+   Expected: the preview and the thumbnail follow the rotation; the page still appears upright (not
+   rotated, not upside down) and nothing looks stretched; the debug text shows
+   `viewport 4:3 at display rotation 90 (landscape frame)` and `matches` for all three use cases.
+   Rotating back to portrait returns the 3:4 viewport. If the page appears sideways, or a crop looks
+   stretched in one orientation only, record the debug text and stop.
+6. **Stored capture for the new portrait framing (the one number still unmeasured).** With the
+   phone upright, take one capture and read the debug text under the thumbnail.
+   Expected: `capture stored 3264x2448, EXIF 6 -> 2448x3264 upright portrait` (the whole 4:3 sensor
+   frame; the 12 MP cap and the requested 4:3 buffer are unchanged). Before this change the stored
+   result was `1836x2448 -> 2448x1836`, i.e. 56.25% of the buffer. Then confirm on the host:
+   `adb shell run-as com.mogs.scanner ls files/pages` lists one UUID directory containing
+   `original.jpg`, and `adb shell run-as com.mogs.scanner du -h files/pages/<uuid>/original.jpg` is a
+   plausible size (~2-3 MB for 8 MP).
+7. **Tap-to-focus.** Tap the preview twice: once on high-contrast text, once on a blank wall.
+   Expected: a white ring appears at the tap point, then turns green when the camera reports focus
+   success and red when it fails; exposure visibly settles. Tapping again while focus is running
+   moves the ring.
+8. **Torch.** Tap "Torch on", then "Torch off".
+   Expected: the LED lights and goes out, the button label follows the actual state (it is driven by
+   `CameraInfo.getTorchState()`, not by the tap), and the preview exposure adapts. On a device with
+   no flash the button is absent.
+9. **Background and return.** With the preview live, press Home for ~10 s, then reopen the app;
+   then open recents and swipe the app away.
+   Expected: the camera is released when the app leaves the foreground (the indicator turns off),
+   reopens working, and swiping away does not leave a stuck camera or a crash in
+   `adb logcat -s AndroidRuntime:E`.
+10. **Process death.** With the preview live, enable Developer options > "Don't keep activities",
+    press Home, reopen.
+    Expected: no crash; the preview rebinds (the state intentionally does not persist a capture in
+    progress, and the last thumbnail is not restored).
+11. **OEM coverage (spec 7, still open).** Repeat items 3, 4, 5, 7 and 9 on at least one Samsung,
+    one OPPO/Realme and one Transsion device if they are available.
+    Expected: same results, with the reported resolutions recorded per device; any OEM that ignores
+    4:3, the 12 MP cap or the viewport aspect will show up in the on-screen requested-vs-actual text
+    and should be reported with that line.
+
+**Removed 2026-12-04:** the old "framing question" item (a 4:3 landscape frame on a portrait phone,
+needing a 3:4 or 4:3 decision). Resolved by ADR 007 amendment 6 and verified on the phone: the
+viewport is 3:4 in portrait and 4:3 in landscape.

@@ -33,7 +33,12 @@ session (AGENT_RULES Section 15).
 | `cmdline-tools` | **Not installed** (`sdkmanager` unavailable) — request approval before installing |
 | Emulator | AVD `Medium_Phone_API_36.1`, attached as `emulator-5554` (API 36, x86_64, 4 KB pages) |
 | `adb` on PATH | No — use `C:\Users\MAV-LAPTOP\AppData\Local\Android\Sdk\platform-tools\adb.exe` |
-| Physical device | None attached |
+| Physical device | **Xiaomi M2101K7BG** (`DAFYWCWGINK78DCA`), Android 12 / SDK 31, arm64-v8a — attached at the T-05 session (2026-12-04) |
+| Device logcat quirk | MIUI **hides the app's own `Log.d` lines** from `adb logcat`; debug output on this phone must be read from the UI (e.g. `uiautomator dump`) or with `run-as` tooling |
+| Device install quirk | MIUI accepts `adb install -r` for the **existing** `com.mogs.scanner` package, but rejects a **new** package (e.g. the library androidTest APK) with `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`; AGP's test engine then fails with a missing `INSTALL_GRANT_RUNTIME_PERMISSIONS`. Run connected tests with `ANDROID_SERIAL=emulator-5554`. |
+| Device input quirk | `adb shell input tap/keyevent` fails (`SecurityException: Injecting to another application requires INJECT_EVENTS`), so the UI cannot be driven from the host; `uiautomator dump` still reads it. |
+| Device rotation quirk | `settings put system user_rotation` is denied (`WRITE_SETTINGS`), but `adb shell wm user-rotation lock 0|1` / `free` works and is how the landscape measurements were taken. |
+| Emulator camera | Virtual-scene camera; CameraX reports 4:3 `1280x960` max for the three-stream combination |
 | Python | `python` 3.10.11; `py` 3.11.5 |
 | Git | 2.52.0.windows.1 |
 

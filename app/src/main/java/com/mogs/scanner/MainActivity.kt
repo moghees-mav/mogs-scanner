@@ -6,22 +6,23 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
+import com.mogs.scanner.feature.camera.CameraViewModel
+import com.mogs.scanner.feature.camera.ui.CameraScreen
 import com.mogs.scanner.ui.theme.MogsTheme
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 
 /**
- * Single-activity shell. Present for scaffolding only: screens arrive with their feature slices
- * (T-05 onward). The injected [appContext] proves the Hilt graph is generated and wired at
- * runtime, not merely at compile time.
+ * Single-activity shell. The launch destination is the T-05 capture screen; later slices add the
+ * editor, page management and export around it.
+ *
+ * The injected [appContext] is still used at startup so the Hilt graph is proven at runtime, not
+ * merely at compile time.
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -30,17 +31,18 @@ class MainActivity : ComponentActivity() {
     @ApplicationContext
     lateinit var appContext: Context
 
+    private val cameraViewModel: CameraViewModel by viewModels {
+        CameraViewModel.factory(application)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.d(TAG, "started; package=${appContext.packageName}")
         enableEdgeToEdge()
         setContent {
             MogsTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "MOGS",
-                        modifier = Modifier.padding(innerPadding)
-                    )
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    CameraScreen(viewModel = cameraViewModel)
                 }
             }
         }
@@ -48,21 +50,5 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "Mogs"
-    }
-}
-
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
-
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    MogsTheme {
-        Greeting("MOGS")
     }
 }

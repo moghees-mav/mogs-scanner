@@ -8,6 +8,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(MOGS_BUILD_SANITIZER_TESTS "Build the native ASan/HWASan leak tests" OFF)
 
+# T-05: the cv::imread probe used by the instrumented EXIF-consistency test. Enabled only for the
+# debug variant (see core/imaging/build.gradle.kts), never for release.
+option(MOGS_BUILD_DIAGNOSTIC_JNI "Build the debug-only diagnostic JNI entry points" OFF)
+
 # ---------------------------------------------------------------------------------------
 # OpenCV: trimmed static build produced by tools/build_opencv.py (T-02b, ADR 003).
 #
@@ -92,6 +96,10 @@ add_library(mogs_imaging SHARED
 
 set(MOGS_OPENCV_MODULES core imgproc imgcodecs)
 mogs_use_opencv(mogs_imaging)
+
+if(MOGS_BUILD_DIAGNOSTIC_JNI)
+  target_compile_definitions(mogs_imaging PRIVATE MOGS_DIAGNOSTIC_JNI=1)
+endif()
 
 target_include_directories(mogs_imaging PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(mogs_imaging PRIVATE -Wall -Wextra -Werror)

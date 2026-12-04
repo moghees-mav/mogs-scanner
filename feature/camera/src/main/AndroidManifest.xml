@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- T-05 (approved): the camera is the app's input device. No storage permission is requested:
+         captures are written to the app's own filesDir and published through MediaStore/SAF later. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- A camera is not required for the app to install, so tablets and TV-like devices can still
+         install it; the capture screen reports "camera unavailable" instead of crashing. -->
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+
+</manifest>
