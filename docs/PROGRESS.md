@@ -970,7 +970,7 @@ Also `docs/HUMAN_QUEUE.md` next-C++-slice follow-ups (7 items from the review).
 
 # M1 — Core loop
 
-## T-05 CameraX capture  (branch: `slice/T-05-camera-capture`, commits: 421e7f1 feature + unit tests, 5af0965 instrumented tests)
+## T-05 CameraX capture  (branch: `slice/T-05-camera-capture`, commits: 421e7f1 feature + unit tests, 5af0965 instrumented tests, faa4965 wider instrumented timeouts, c17d50b docs)
 
 Status: **DONE-PENDING-HUMAN** — every automatable AC is green (JVM tests, emulator instrumented
 tests including a real capture, debug/actual resolution logging on both a phone and the emulator).
@@ -1039,6 +1039,13 @@ Instrumented: 5/5 on Medium_Phone_API_36.1 (API 36, x86_64, 4 KB pages)
 - Unit tests: `CoordinateMapperTest` 24, `ExifOrientationTest` 10, `JpegGeometryTest` 5,
   `YPlaneAnalyzerTest` 4. Instrumented: `CameraSessionInstrumentedTest` 1 (33.5 s, real capture),
   `ExifImreadConsistencyTest` 2, `PageCaptureStoreInstrumentedTest` 2.
+- **One instrumented run failed and is reported, not hidden**: on a loaded emulator (its launcher
+  was ANR-ing) the session test timed out at 20 s waiting for `CaptureSaved` — the event arrived
+  just after the deadline, and the failure message already listed it. The timeouts were widened
+  (ready 30 s, frame 20 s, capture 90 s) and the whole gate re-ran green (faa4965). The capture
+  itself took ~30 s on that emulator, which is the emulator, not the pipeline: the same test
+  finished the capture well inside 20 s on the earlier run and the phone binds and previews
+  immediately.
 - **The EXIF assumption holds**: the instrumented test writes a real JPEG with orientation 6, 3 and
   8, and `cv::imread` (debug-only probe in `:core:imaging`) returns exactly the dimensions
   `ExifOrientation.normalizeSize` predicts and puts the stored top-left marker in the 3x3 cell the
