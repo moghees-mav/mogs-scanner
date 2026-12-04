@@ -184,9 +184,13 @@ class CameraSessionInstrumentedTest {
 
     private companion object {
         const val TAG = "MogsCameraTest"
-        const val READY_TIMEOUT_MS = 20_000L
-        const val FRAME_TIMEOUT_MS = 10_000L
-        const val CAPTURE_TIMEOUT_MS = 20_000L
+
+        // Generous on purpose: the emulator has taken 30 s to complete a capture while its launcher
+        // was ANR-ing, and a slow device is exactly what these bounds are for. A timeout here is a
+        // real failure, so it must not be tight enough to fire on a loaded machine.
+        const val READY_TIMEOUT_MS = 30_000L
+        const val FRAME_TIMEOUT_MS = 20_000L
+        const val CAPTURE_TIMEOUT_MS = 90_000L
         const val POLL_INTERVAL_MS = 50L
     }
 }
