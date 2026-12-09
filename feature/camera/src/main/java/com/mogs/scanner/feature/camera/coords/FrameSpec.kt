@@ -28,8 +28,8 @@ data class FrameSpec(
     val mirrored: Boolean = false,
 ) {
     init {
-        require(rotationDegrees in setOf(0, 90, 180, 270)) {
-            "rotationDegrees must be 0/90/180/270, was $rotationDegrees"
+        require(rotationDegrees in RotationDegrees.SUPPORTED) {
+            "rotationDegrees must be one of the supported clockwise rotations, was $rotationDegrees"
         }
         require(cropRect.left >= 0.0 && cropRect.top >= 0.0) {
             "cropRect starts outside the buffer: $cropRect"
@@ -48,10 +48,10 @@ data class FrameSpec(
  * framing report, so "upright size" cannot mean two different things (ADR 007 amendment 6).
  */
 fun uprightSizeOf(width: Double, height: Double, rotationDegrees: Int): Pair<Double, Double> {
-    require(rotationDegrees == 0 || rotationDegrees == 90 || rotationDegrees == 180 || rotationDegrees == 270) {
-        "rotationDegrees must be 0/90/180/270, was $rotationDegrees"
+    require(rotationDegrees in RotationDegrees.SUPPORTED) {
+        "rotationDegrees must be one of the supported clockwise rotations, was $rotationDegrees"
     }
-    return if (rotationDegrees == 90 || rotationDegrees == 270) {
+    return if (RotationDegrees.swapsDimensions(rotationDegrees)) {
         height to width
     } else {
         width to height
