@@ -12,6 +12,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mogs.scanner.feature.camera.BuildConfig
 
+/** The debug overlay's text colour: a pale green that reads as "diagnostics" on a black box. */
+private const val DEBUG_TEXT_ARGB = 0xFFB0FFB0
+
+/** How opaque the overlay's black background is, so the preview stays visible behind the text. */
+private const val OVERLAY_ALPHA = 0.55f
+
 /**
  * Requested-versus-actual resolutions, on screen in debug builds only (spec 2.4, T-05 AC).
  *
@@ -24,11 +30,11 @@ fun CameraDebugOverlay(lines: List<String>, modifier: Modifier = Modifier) {
     if (!BuildConfig.DEBUG || lines.isEmpty()) return
     Column(
         modifier = modifier
-            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = OVERLAY_ALPHA), RoundedCornerShape(4.dp))
             .padding(6.dp),
     ) {
         for (line in lines) {
-            Text(text = line, color = Color(0xFFB0FFB0), fontSize = 9.sp)
+            Text(text = line, color = Color(DEBUG_TEXT_ARGB), fontSize = 9.sp)
         }
     }
 }

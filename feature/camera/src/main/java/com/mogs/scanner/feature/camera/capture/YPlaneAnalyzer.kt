@@ -38,7 +38,7 @@ class YPlaneFrame(
             while (col < endX) {
                 val index = row * rowStride + col * pixelStride
                 if (index < buffer.capacity()) {
-                    sum += buffer.get(index).toInt() and 0xFF
+                    sum += buffer.get(index).toInt() and UNSIGNED_BYTE_MASK
                     count++
                 }
                 col += SAMPLE_STEP
@@ -50,6 +50,9 @@ class YPlaneFrame(
 
     private companion object {
         const val SAMPLE_STEP = 64
+
+        /** The mask that turns a signed `Byte` from the Y plane into its unsigned 0..255 value. */
+        const val UNSIGNED_BYTE_MASK = 0xFF
     }
 }
 
