@@ -295,3 +295,40 @@ full 4:3 field of view.
   three use cases.
 - **A second `ViewPort` per orientation.** Would break the shared-crop guarantee that the analysis
   overlay and the capture describe the same field of view.
+
+## 7. Amendment 2026-12-09 — capture-screen layout and its test toolchain (T-06b)
+
+Phone bug: after the first capture the shutter disappeared (root cause and measurements in
+`docs/DEBUG_LOG.md`, 2026-12-09). This amendment records the two decisions that go beyond the
+original capture record: the test-toolchain bump needed to test the fix, and the layout rules the
+screen now follows.
+
+### 7.1 Test toolchain: `espresso-core` 3.5.1 -> 3.7.0 (own commit)
+
+The regression tests are Compose UI tests and `AndroidComposeTestRule` synchronises through Espresso.
+With the pinned `androidx.test.espresso:espresso-core` **3.5.1** every test aborted before its body on
+the API 36 emulator:
+
+```
+java.lang.RuntimeException: java.util.concurrent.ExecutionException:
+    java.lang.RuntimeException: java.lang.NoSuchMethodException:
+        android.hardware.input.InputManager.getInstance []
+    at androidx.test.espresso.Espresso.onIdle(Espresso.java:18)
+    at androidx.compose.ui.test.EspressoLink.runUntilIdle(EspressoLink.android.kt:82)
+```
+
+`InputManager.getInstance()` was removed in Android 16. Espresso **3.7.0** (stable, 2025-07-30)
+replaces that reflective call with `getSystemService` (release note: "use getSystemService instead of
+reflective InputManager.getInstance"). Decisions:
+
+- `gradle/libs.versions.toml` -> `espressoCore = "3.7.0"`. Test-only, **Apache-2.0** (same group and
+  license as before; no new artifact enters the app). `:app` androidTest already declared it;
+  `:feature:camera` androidTest now declares the same alias explicitly because
+  `androidx.compose.ui:ui-test` 1.10.4 still pulls espresso-core 3.5.0 transitively.
+- **No Compose test artifact changed version.** `ui-test-junit4` / `ui-test-manifest` 1.10.4 come from
+  the already-pinned Compose BOM 2026.02.01; only the transitive Espresso needed the override.
+- The shipped APK is unaffected (`androidTestImplementation` only, no `implementation` edge).
+- This also clears one of the six pre-existing `NewerVersionAvailable` lint advisories.
+- The Android 16 / API 36 break is why the bump is not optional for this slice's tests; the full
+  instrumented suites (`:feature:camera`, `:feature:pages`, `:data`, `:app`) were re-run after it,
+  not just the new class.

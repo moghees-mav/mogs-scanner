@@ -52,6 +52,10 @@ dependencies {
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    // The Compose test rule syncs through Espresso; ui-test still declares espresso-core 3.5.0,
+    // which crashes on API 36 (removed hidden InputManager.getInstance). Pin the catalog's 3.7.0
+    // explicitly so this test APK gets the fix (ADR 007 amendment 7.1).
+    androidTestImplementation(libs.androidx.espresso.core)
     // AC4: the EXIF/orientation consistency test calls into :core:imaging's cv::imread probe,
     // which exists only in the debug variant.
     androidTestImplementation(project(":core:imaging"))
