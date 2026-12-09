@@ -210,3 +210,35 @@ The items below are the camera behaviour that can only be judged on real hardwar
 **Removed 2026-12-04:** the old "framing question" item (a 4:3 landscape frame on a portrait phone,
 needing a 3:4 or 4:3 decision). Resolved by ADR 007 amendment 6 and verified on the phone: the
 viewport is 3:4 in portrait and 4:3 in landscape.
+
+## T-06 — commit 71af497 — Status: OPEN
+
+The storage rules are verified automatically (84 JVM tests, 21/21 `:data` instrumented tests, 7/7
+`:feature:camera`, and a real force-stop/relaunch process-death check). The pages screen was also
+driven on the emulator: "3 pages" grid → long-press "Delete page 1?" → Delete → "2 pages" → app
+restart → still "2 pages" with only the two remaining page directories. The items below are the
+phone checks the spec requires on real captures.
+
+1. **CI**: push `slice/T-06-page-storage` and open the `build and test` job.
+   Expected: green; detekt reports no issues; lint reports 0 errors and the 9 `NewerVersionAvailable`
+   advisories only (the 6 pre-existing plus the serialization/coroutines pins documented in ADR 008);
+   the `synthgen` job is unchanged and green. The Room KSP step (`:data:kspDebugKotlin`) must run.
+2. **Take 3 real photos, open the pages screen, force-close, reopen.** Install the slice build,
+   grant the camera, photograph three real pages (one at a time), then tap **Pages**.
+   Expected: header shows "3 pages"; three upright thumbnails in capture order, each recognisably
+   its page (no sideways or stretched images); tapping **Back** returns to the camera.
+   Force-close the app (swipe it from Recents, or Settings > Apps > MOGS > Force stop), reopen it,
+   tap **Pages** again.
+   Expected: the same 3 pages, same order and thumbnails, with no "Loading pages..." hang (a few
+   seconds on a cold start is fine). The editor does not exist yet, so the contour values are not
+   visible on screen; their restoration is covered by the automated process-death test.
+3. **Delete one page, restart, confirm it stays gone.** Long-press the middle thumbnail.
+   Expected: a dialog "Delete page 2?" with Cancel and Delete. Tap **Delete**.
+   Expected: header changes to "2 pages" and the page disappears immediately. Force-close and reopen,
+   go to **Pages**.
+   Expected: still 2 pages, and the deleted page is not back.
+   Optional host check (debug build): `adb shell run-as com.mogs.scanner ls files/pages` lists one
+   directory per remaining page, and `du -h` on each `original.jpg` is a plausible photo size.
+4. **No-regression spot check (unchanged from T-05):** one shutter tap still stores a JPEG and the
+   debug line now also says `page <uuid> saved at revision 1`. A page-save failure (disk full,
+   permission problem) shows `Page not saved: ...` in red instead of silently dropping the page.

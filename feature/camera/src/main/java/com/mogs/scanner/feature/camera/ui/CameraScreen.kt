@@ -91,7 +91,11 @@ private class CameraBinding(val session: CameraSession, val previewView: Preview
  * session holds a `PreviewView` and a `LifecycleOwner` and must not outlive the screen.
  */
 @Composable
-fun CameraScreen(viewModel: CameraViewModel, modifier: Modifier = Modifier) {
+fun CameraScreen(
+    viewModel: CameraViewModel,
+    onOpenPages: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -124,6 +128,7 @@ fun CameraScreen(viewModel: CameraViewModel, modifier: Modifier = Modifier) {
             viewModel.onFocusTap(x, y)
             binding.session.focus(x, y)
         },
+        onOpenPages = onOpenPages,
         modifier = modifier,
     )
 }
@@ -249,6 +254,7 @@ private fun CameraContent(
     onShutter: () -> Unit,
     onTorch: () -> Unit,
     onTapToFocus: (Float, Float) -> Unit,
+    onOpenPages: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
@@ -272,12 +278,22 @@ private fun CameraContent(
             modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
         )
 
+        TextButton(
+            onClick = onOpenPages,
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+        ) {
+            Text(text = "Pages", color = Color.White)
+        }
+
         Column(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             state.captureError?.let {
                 Text(text = it, color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
+            }
+            state.pageSaveError?.let {
+                Text(text = "Page not saved: $it", color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
             }
             state.cameraError?.let {
                 Text(text = "Camera unavailable: $it", color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
