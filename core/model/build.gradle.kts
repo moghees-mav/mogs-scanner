@@ -19,5 +19,10 @@ android {
 }
 
 dependencies {
-    // no dependencies yet (AGENT_RULES 7: add nothing a slice does not need)
+    // `api`: Flow and suspend are part of PageRepository's public contract, so consumers of the
+    // interface get coroutines without declaring it themselves. Pinned to the version the app graph
+    // already resolves (ADR 008 2.2).
+    api(libs.kotlinx.coroutines.core)
+
+    testImplementation(libs.junit)
 }
