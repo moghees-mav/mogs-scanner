@@ -197,7 +197,89 @@ Template:
   4. `LongMethod`/`TooManyFunctions` are `CameraSession.bindUseCases` (81 lines, 17 functions in
      the class) and `CameraScreen`/`CameraContent` (89/68 lines), whose layout and CameraX
      construction are inline.
-- Experiment: fix each finding at its cause in code only — no `@Suppress`, no baseline, no
-  `tools:ignore`, no edit to `config/detekt/detekt.yml` — then re-run `detekt`, the CI Gradle
-  command, `lint test`, and the instrumented suites for `:feature:camera` and `:core:imaging`.
-- Result: see "Resolution" below.
+- Result: 124 -> 0, all in code (see "Resolution").
+- Resolution: fixed.
+
+### Resolution (2026-12-09, same session)
+
+Per-rule counts, before -> after (`.\gradlew.bat detekt`, all modules):
+
+| rule | before | after |
+|---|---:|---:|
+| `MagicNumber` | 100 | **0** |
+| `SwallowedException` | 10 | **0** |
+| `ReturnCount` | 5 | **0** |
+| `CyclomaticComplexMethod` | 3 | **0** |
+| `LongMethod` | 3 | **0** |
+| `TooManyFunctions` | 2 | **0** |
+| `MaxLineLength` | 1 | **0** |
+| **total** | **124** | **0** |
+
+Cause, per rule (each one is a real defect in how the code was written, not a detekt quirk):
+
+1. **`MagicNumber` (100).** The container and geometry formats were spelled inline: JPEG marker
+   bytes, IFD/TIFF offsets and type ids, the four compass rotations, the row-major 3x3 element
+   indices, the unsigned-byte mask, and ARGB literals. Fix: give each fact one name where it is
+   used, and share the ones that appear in two files.
+   - New `coords/RotationDegrees.kt`: `NONE`/`QUARTER_TURN`/`HALF_TURN`/`THREE_QUARTER_TURN`,
+     `SUPPORTED` and `swapsDimensions()`; `FrameSpec` and `FrameNormalizer` use it instead of
+     repeating `0`/`90`/`180`/`270`.
+   - `coords/Mat3.kt`: `ROWS`/`COLUMNS`/`ELEMENT_COUNT`, `SINGULAR_EPSILON` and `M00`..`M22`, so
+     the algebra reads as matrix algebra instead of array offsets.
+   - New `exif/JpegSource.kt`: the shared byte-level constants (`JPEG_MARKER_PREFIX`,
+     `JPEG_MARKER_BYTES`, `JPEG_SEGMENT_HEADER_BYTES`, `JPEG_SOI_BYTES`, `BITS_PER_BYTE`,
+     `UNSIGNED_BYTE_MASK`) plus `u8`/`jpegSegmentLength`.
+   - New `exif/ExifSegmentReader.kt`: `TIFF_OFFSET`, `TIFF_MAGIC`, `TIFF_LITTLE_ENDIAN`/
+     `TIFF_BIG_ENDIAN`, `IFD_*`, `TIFF_TYPE_SHORT`, and the eight EXIF tag values (`EXIF_VALUE_*`
+     in `ExifOrientation.kt`).
+   - `exif/JpegDimensions.kt`: `MARKER_SOI`, `MARKER_SOS`, `MARKER_TEM`, `STANDALONE_MARKERS`,
+     `SOF_PAYLOAD_BYTES`, the `SOF_*` field offsets, `NOT_A_SEGMENT`.
+   - UI: the ARGB literals became named `const val`s (`FOCUS_DONE_ARGB`, `ERROR_TEXT_ARGB`,
+     `MUTED_TEXT_ARGB`, `DEBUG_TEXT_ARGB`, `OVERLAY_ALPHA`); `YPlaneAnalyzer` names the byte mask.
+2. **`SwallowedException` (10).** Every parser path used `catch (IOException) { return NORMAL/null }`
+   and dropped the exception object. Fix: the bounded-read contract became total — a read that
+   cannot happen returns `null` instead of throwing — and the one unavoidable catch (opening the
+   file) now hands the exception to an `onFailure` callback instead of discarding it. `CameraSession`
+   passes a callback that logs it, so an unreadable capture now leaves a warning in logcat instead of
+   vanishing. No exception is silently dropped anywhere.
+3. **`ReturnCount` (5) and `CyclomaticComplexMethod` (3).** The marker/IFD walkers were long guard
+   chains (`readOrientation` 11 returns, `readExifSegment` 9, `JpegDimensions.read` 13) with
+   complexity 15-21. Fix: rewritten as single-exit loops plus small predicates
+   (`markerKind`, `app1Segment`, `tiffHeader`, `byteOrderOf`, `orientationEntry`, `markerStep`,
+   `frameSize`/`sizeOfSofPayload`), keeping the same bounds checks and the same stop-at-SOS /
+   stop-at-first-orientation-tag behaviour. The three small helpers (`uprightCropSize`,
+   `PageThumbnails.decode`, `frameSize`) became single-expression/single-exit functions.
+4. **`TooManyFunctions` (2).** `CameraSession` (17) and `CoordinateMapper` (19) had absorbed
+   unrelated responsibilities. Fix: `camera/CameraUseCases.kt` (use-case and viewport construction),
+   `camera/ResolutionReporter.kt` (the requested-versus-actual report), `coords/FrameNormalizer.kt`
+   (per-frame crop/rotation/mirror maths) and `coords/CoordinateMapperConversions.kt` (the six
+   one-line cross-space compositions). The public API of `CoordinateMapper` is unchanged at the call
+   site, so no test was edited.
+5. **`LongMethod` (3).** `CameraSession.bindUseCases` (81), `CameraScreen` (89) and `CameraContent`
+   (68) were split into `rememberCameraPermission`, `rememberCameraSession`,
+   `rememberDisplayRotation`, `FocusRing`, `CaptureControls` and the use-case factory above.
+6. **`MaxLineLength` (1).** The `swapsDimensions` getter was wrapped.
+
+Behaviour preservation: every refactor was mechanical (named constants, extracted functions, single
+exits). The JVM suite is 56 tests — the same 55 `:feature:camera` tests plus the one `:app` test as
+before this change — with no expectation or tolerance edited; the `:core:imaging` and
+`:feature:camera` instrumented suites are 20/20 and 7/7 as before.
+
+Verification after the fixes (CI's build job runs `./gradlew build test --no-daemon --stacktrace`,
+which is what was run here as `.\gradlew.bat build test --no-daemon --stacktrace`):
+
+| gate | result |
+|---|---|
+| `gradlew.bat detekt` (all modules) | **BUILD SUCCESSFUL**, 0 issues (was 124) |
+| `gradlew.bat build test --no-daemon --stacktrace` (CI build job) | **BUILD SUCCESSFUL in 9m 1s** |
+| `gradlew.bat lint test` | **BUILD SUCCESSFUL in 1m 46s**; app 0 errors / 6 pre-existing version warnings, `:feature:camera` "No issues found" |
+| unit tests | 56/56 pass (55 `:feature:camera` + 1 `:app`), 0 failures |
+| `python tools/build_opencv.py --check --abi arm64-v8a,x86_64` (CI step) | OK, 14 artifacts present |
+| `python tools/check_16kb_alignment.py --require-any …` (CI step) | PASS, 32/32 libraries |
+| `:core:imaging` instrumented (`emulator-5554`) | 20/20 pass |
+| `:feature:camera` instrumented (`emulator-5554`) | 7/7 pass (incl. the real capture test, 31.5 s) |
+| emulator | shut down after the run (`adb emu kill`), no devices attached |
+
+No rule was loosened, suppressed or baselined, and `config/detekt/detekt.yml` is untouched. The one
+judgement call — that `MagicNumber` over *format* constants is high volume and low value — is left
+for the human as a config decision and is **not** taken here; the code fixes the findings instead.
