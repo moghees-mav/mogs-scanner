@@ -24,17 +24,26 @@ object PageThumbnails {
 
     /** Decodes [file] so its long edge is at most [maxEdge] px, upright; null if not an image. */
     fun decode(file: File, maxEdge: Int): Bitmap? {
+        val bounds = readBounds(file)
+        return bounds?.let { (width, height) ->
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sampleSizeFor(width, height, maxEdge)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+        }?.let { decoded -> applyOrientation(decoded, ExifOrientation.fromJpeg(file)) }
+    }
+
+    /** The stored size from the JPEG header only, or null when [file] is not a readable image. */
+    private fun readBounds(file: File): Pair<Int, Int>? {
         if (!file.isFile) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxEdge)
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        return if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            bounds.outWidth to bounds.outHeight
+        } else {
+            null
         }
-        val decoded = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
-        return applyOrientation(decoded, ExifOrientation.fromJpeg(file))
     }
 
     /**

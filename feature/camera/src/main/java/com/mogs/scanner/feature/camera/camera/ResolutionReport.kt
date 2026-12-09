@@ -39,10 +39,14 @@ data class UseCaseResolution(
      * rather than guessed).
      */
     fun uprightCropSize(): SizePx? {
-        val rect = crop ?: return null
-        val rotation = rotationDegrees ?: return null
-        val (width, height) = uprightSizeOf(rect.width, rect.height, rotation)
-        return SizePx(width.roundToInt(), height.roundToInt())
+        val rect = crop
+        val rotation = rotationDegrees
+        return if (rect == null || rotation == null) {
+            null
+        } else {
+            val (width, height) = uprightSizeOf(rect.width, rect.height, rotation)
+            SizePx(width.roundToInt(), height.roundToInt())
+        }
     }
 }
 
