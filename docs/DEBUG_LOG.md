@@ -283,3 +283,36 @@ which is what was run here as `.\gradlew.bat build test --no-daemon --stacktrace
 No rule was loosened, suppressed or baselined, and `config/detekt/detekt.yml` is untouched. The one
 judgement call — that `MagicNumber` over *format* constants is high volume and low value — is left
 for the human as a config decision and is **not** taken here; the code fixes the findings instead.
+
+## 2026-12-09 - T-06 process-death seed failed: the startup sweep raced the seeded files
+
+Symptom: `ProcessDeathSeedTest` failed at `the repository must own the seeded files` even though
+`addPage` had returned pages with ids `seed-0..2`. The three page rows were in the database, but the
+capture files were not on disk.
+
+Hypothesis: `PageStorageStartup` starts the orphan sweep on the application scope at process start.
+The test process begins at the same moment as the app process, so the sweep could run between the
+test's `File.writeBytes(...)` and its `addPage(...)` call. A file under `filesDir/pages/` with no row
+is exactly what the sweep is specified to delete (ADR 008 section 6.3), so this was the sweep doing
+its job, not a storage bug - but the lifecycle made the ordering unobservable and the seed
+unreliable.
+
+Experiment: reproduced deterministically by running `tools/process_death_check.py`; the failure
+appeared in the seed phase with all three rows present and the directories gone. Reading the
+sweep path confirmed `sweepOrphans()` has no grace period and no ordering relationship with
+`addPage` other than "startup finished first".
+
+Fix: `PageStorageStartup` now exposes `suspend fun awaitReady()` backed by a `CompletableDeferred`
+that completes after `ensureDefaultProject()` + `sweepOrphans()` (including on failure). The seed and
+verify phases await it before touching files/rows. The sweep semantics did not change (unknown files
+are still removed, missing rows are still flagged, never deleted); the contract is now explicit for
+any caller that writes a capture file before its row exists. This is the same ordering production
+gets because the sweep runs from `Application.onCreate` before the camera screen can capture.
+
+Second, smaller issue in the same run: the host script treated `adb shell pidof com.mogs.scanner`
+exiting 1 as a command failure. Exit 1 there means "no matching process", which is exactly the
+assertion after `force-stop`; the script now tolerates it and requires empty output instead.
+
+Verification: `python tools/process_death_check.py --serial emulator-5554 ...` prints
+`PASS: three pages and their contours survived a real process kill`; `:data` instrumented 21/21 and
+`:feature:camera` 7/7 still pass. No test expectation was loosened.

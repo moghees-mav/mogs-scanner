@@ -32,6 +32,7 @@ session (AGENT_RULES Section 15).
 | NDK (SDK) | 30.0.16248370 (r30, only one installed) |
 | `cmdline-tools` | **Not installed** (`sdkmanager` unavailable) — request approval before installing |
 | Emulator | AVD `Medium_Phone_API_36.1`, attached as `emulator-5554` (API 36, x86_64, 4 KB pages) |
+| Emulator UI quirk | After instrumented runs (and sometimes on a fresh headless boot) Pixel Launcher/System UI ANRs, and its dialog covers the app; `uiautomator dump` also blocks while the live camera preview is animating. Workaround used in T-06: `am force-stop com.google.android.apps.nexuslauncher`, then `screencap` + `input tap` at coordinates read from the screenshot. A clean emulator reboot fixed it for the final UI smoke. |
 | `adb` on PATH | No — use `C:\Users\MAV-LAPTOP\AppData\Local\Android\Sdk\platform-tools\adb.exe` |
 | Physical device | **Xiaomi M2101K7BG** (`DAFYWCWGINK78DCA`), Android 12 / SDK 31, arm64-v8a — attached at the T-05 session (2026-12-04) |
 | Device logcat quirk | MIUI **hides the app's own `Log.d` lines** from `adb logcat`; debug output on this phone must be read from the UI (e.g. `uiautomator dump`) or with `run-as` tooling |

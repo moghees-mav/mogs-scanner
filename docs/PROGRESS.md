@@ -1355,3 +1355,179 @@ Open issues / questions:
 2. `MagicNumber` for *format* constants (JPEG markers, IFD offsets, matrix indices) is high volume
    and low value even after naming; a config-level decision (e.g. a reviewed `ignoreNumbers`
    extension) is proposed for the human, not taken.
+
+---
+
+## T-06 Project/page storage  (branch: `slice/T-06-page-storage`, commit: 71af497)
+
+Status: **DONE-PENDING-HUMAN** — every automatable AC is green, including a real force-stop/relaunch
+cycle on `emulator-5554`. The phone checklist (real photos + force-close + delete + restart) and the
+CI run remain human items; nothing was pushed.
+
+### What was built
+
+1. **`:core:model` contracts** — `PageRepository` (split into the `PageQueries`/`PageMutations`
+   super-interfaces so no single type declares 13 storage operations), `Page`, `Project`,
+   `FilterSpec`/`FilterName` (`Original`, `MagicColor`, `BW`, `Grayscale`, `ShadowRemoval`, parameters
+   map, defaults; **no filters implemented**), `ProjectId`/`PageId`, and the thread-safe
+   `PageAutosave` (300 ms debounce, per-field merge, `flush()`).
+2. **`:data` Room v1** — `ProjectEntity`, `PageEntity` (spec 2.5 fields + `projectId`, `createdAt`,
+   `contourNeedsReview`, `originalMissing`), `DerivedArtifactEntity` keyed by
+   `(pageId, revision, filterHash, kind)`. Schema exported to `data/schemas/` and committed
+   (`identityHash f39bcf4e…bcd6`); **no `fallbackToDestructiveMigration`** and
+   `MigrationTestHelper` scaffolding reads the exported schema as an androidTest asset.
+3. **Contour/filter JSON** — `ContourJson` DTO/codec with validating read and write, 256 KB cap,
+   deterministic encoding, and the 8% inset default (5 points per top/bottom edge, corners + 3
+   evenly spaced interior points, no side points). A corrupt/invalid contour reads as the default and
+   flags `contourNeedsReview` (persisted with an idempotent UPDATE). `FilterSpecJson` falls back to
+   `Original` for malformed/unknown specs.
+4. **Repository semantics** — atomic append (`max(orderIndex)+1`), revision bump only on a real
+   contour/filter/rotation change (read + write in one `withTransaction`), row-first then file delete,
+   atomic reorder with exact-permutation validation, startup sweep (delete files with no row; flag
+   and keep rows with a missing original), main-safe `suspend` API, `Flow` observers.
+5. **Derived-artifact cache** — `cacheDir/derived/<pageId>/<revision>/<filterHash>/<kind>`, atomic
+   temp+rename writes, missing file = miss + row removed, revision invalidation on write, 200 MB cap
+   with pure LRU selection, tested with fake bytes/files and a seeded clock.
+6. **Hilt/startup** — database, DAOs (read/write split), repository, cache, autosave and an
+   `@ApplicationScope` scope in a `SingletonComponent` module. `MogsApplication` starts
+   `PageStorageStartup` (default project `default` + orphan sweep). `MainActivity.onStop` flushes
+   autosave; T-07 supplies the edits.
+7. **Camera + pages UI** — after a capture `CameraViewModel` calls
+   `addPage(projectId, storedJpegPath, exifRotation.rotationDegreesClockwise)`. A new
+   `:feature:pages` screen shows a thumbnail grid (existing downsampled `PageThumbnails.decode`,
+   never full-res), the live page count, and long-press delete with a confirmation dialog; it is
+   reachable from the camera screen via a two-state `rememberSaveable` switch in `:app` (no
+   navigation dependency).
+8. **Tests first** — the JVM tests (default contour, JSON round-trip/corrupt fallback, filter
+   fallback, revision policy, LRU selection, autosave merge/flush) were written before the codecs and
+   wiring existed (red phase local, uncommitted). The instrumented tests use an in-memory database for
+   the DAOs, repository rules, delete order, sweep, reorder, corrupt-contour recovery, cache and the
+   exported-schema migration scaffold. `ProcessDeathSeedTest`/`ProcessDeathVerifyTest` plus
+   `tools/process_death_check.py` are host-orchestrated around a real `am force-stop`.
+
+### AC results
+
+- **Pure-Kotlin `PageRepository`; `:feature:camera` sees only the interface**: PASS —
+  `:feature:camera`'s build file has no `:data` dependency; Hilt wiring lives in `:app`
+  (`StorageEntryPoint`). `gradle :feature:camera:dependencies` shows `:core:model` only.
+- **Room v1 schema, exported, no destructive fallback, migration scaffolding**: PASS — schema
+  `data/schemas/com.mogs.scanner.data.db.MogsDatabase/1.json`; `grep -R
+  fallbackToDestructiveMigration` has no match; `MogsDatabaseMigrationTest` 2/2 on the emulator opens
+  the exported v1 database and asserts the three tables and the `pages` columns.
+- **Default contour / JSON / corrupt fallback**: PASS — 7/7 `ContourJsonTest`; 7/7
+  `DerivedArtifactCacheTest`; instrumented `aCorruptContourIsReplacedByTheDefaultAndThePageIsFlagged`
+  verifies the fallback, the 5-point default and the persisted flag.
+- **Revision rules, delete order, reorder, sweep, flows, main safety**: PASS — 8/8
+  `PageRepositoryTest`, including `revisionsBumpOnlyWhenContentActuallyChanges` (1→2→2→3→3→4→4),
+  `deletePageDeletesTheRowBeforeTheFiles` (the fake file operation queries the DB at delete time and
+  finds the row already gone), `reorderIsAtomicAndRejectsAnIncompleteOrDuplicatedList`, and
+  `sweepRemovesFilesWithoutRowsAndFlagsRowsWithoutFiles` (orphan deleted; missing row kept + flagged).
+- **Autosave debounce + flush**: PASS — 6/6 `PageAutosaveTest` (5 rapid writes → one write; two
+  fields both persist; flush writes without waiting; a stale batch cannot overwrite a newer edit).
+  `MainActivity.onStop` calls `flush()`; no screen edits yet (no editor in T-06).
+- **Cache miss / invalidation / cap**: PASS — 7/7 `DerivedArtifactCacheTest` and 7/7
+  `LruEvictionTest`: deleted file → miss + row removed; revision 2 write deletes revision 1 row/file;
+  cap eviction is LRU and deterministic; the just-written artifact is not evicted by its own write;
+  no `.part` file left.
+- **Hilt + default project + `addPage` after capture + pages screen**: PASS — `assembleDebug` builds
+  the Hilt graph; the default project exists in the DB (`default`/`My scans`); a capture now creates a
+  page row with its EXIF rotation (code path in `CameraViewModel.saveCapturedPage`, compiled and
+  covered indirectly by the process-death/flows tests). UI smoke on `emulator-5554`:
+  camera screen → "Pages" → header "3 pages" and a 3-cell grid; long-press → "Delete page 1?" with
+  Cancel/Delete; Delete → "2 pages"; force-stop + relaunch + Pages → still "2 pages", and
+  `run-as … ls files/pages` shows `seed-1`, `seed-2` only (`seed-0` row and directory deleted). The
+  cells showed placeholders because the seeded files are 4-byte fakes, not JPEGs; real thumbnails are
+  part of the phone checklist.
+- **Process death**: PASS — `ProcessDeathSeedTest` wrote 3 pages (ids `seed-0..2`, EXIF 90/0/0) in
+  process 1; the script force-stopped the app and asserted `pidof` returned nothing; `MainActivity`
+  relaunched as `topResumedActivity` in a new process (pid 9009); after a second force-stop,
+  `ProcessDeathVerifyTest` in a fresh process read the database and asserted all 3 ids, order,
+  rotations, revision 1, 5-point contours at 0.08/0.92, no review flag, and existing JPEG files.
+  Output: `PASS: three pages and their contours survived a real process kill`.
+- **Gates** (see below): PASS.
+
+### Gates
+
+```
+build test detekt lint --no-daemon --stacktrace: BUILD SUCCESSFUL
+        (first full run 8m 4s; final rerun after the onStop change 3m 55s, mostly up-to-date)
+detekt: 0 issues (was 8 in the first run; split DAO/repository interfaces and simplified
+        return/throw counts — no suppression, no baseline, config untouched)
+lint: app 0 errors, 9 warnings — all 9 are NewerVersionAvailable version advisories
+      (6 pre-existing + 3 for the deliberately pinned serialization plugin 2.2.10,
+      serialization-json 1.9.0, coroutines 1.9.0); every other module "No issues found"
+unit tests: 84/84 (was 56): core:model 6, data 22, feature:camera 55, app 1
+instrumented: :data 21/21 (emulator-5554, API 36), :feature:camera 7/7,
+              process-death 2/2 host-orchestrated phases
+python tools/build_opencv.py --check --abi arm64-v8a,x86_64: OK (14 artifacts)
+python tools/check_16kb_alignment.py --require-any app/build/intermediates/merged_native_libs:
+      32/32 libraries pass page-size alignment
+APK sizes: app-release-unsigned.apk 33,748,241 B; app-debug.apk 48,770,700 B
+```
+
+### Changed
+
+- `gradle/libs.versions.toml`, `build.gradle.kts` — Room 2.8.5, serialization 1.9.0,
+  coroutines 1.9.0 (already-resolved version), serialization plugin, Compose foundation, Room
+  runtime/ktx/compiler/testing library aliases.
+- `core/model/build.gradle.kts`, `core/model/src/main/java/.../{PageIds,FilterSpec,Page,
+  PageRepository,PageAutosave}.kt`, `core/model/src/test/java/.../PageAutosaveTest.kt`.
+- `data/build.gradle.kts`, `data/schemas/**`, `data/src/main/java/.../db/**`, `.../dao/**`,
+  `.../json/**`, `.../repo/**`, `.../cache/**`, `.../di/**`, `.../startup/**`.
+- `data/src/test/java/.../{ContourJsonTest,FilterSpecJsonTest,LruEvictionTest,RevisionPolicyTest}.kt`.
+- `data/src/androidTest/java/.../{PageDaoTest,PageRepositoryTest,DerivedArtifactCacheTest,
+  MogsDatabaseMigrationTest}.kt`.
+- `feature/pages/build.gradle.kts`, `.../PagesViewModel.kt`, `.../PagesScreen.kt`.
+- `feature/camera/.../{CameraViewModel,CameraScreen}.kt` — repository injection, `addPage` after
+  capture, and the "Pages" action.
+- `app/build.gradle.kts`, `app/src/main/java/.../{MainActivity,MogsApplication,StorageEntryPoint}.kt`.
+- `app/src/androidTest/java/.../storage/{ProcessDeathSeedTest,ProcessDeathVerifyTest}.kt`,
+  `tools/process_death_check.py`.
+- `docs/{briefs/T-06.md,adr/008-page-storage.md,PROGRESS.md,HUMAN_QUEUE.md,ENVIRONMENT.md,
+  DEBUG_LOG.md}`.
+
+### Stubs added
+
+None. Test fakes (`RecordingPageRepository`, `RecordingFileOps`) live only in `src/test` /
+`src/androidTest`; no stub is shipped.
+
+### Decisions/ADRs
+
+**ADR 008** — schema v1, extra columns, contour/filter JSON, revision semantics, file lifecycle,
+cache policy, autosave, Hilt/startup (`awaitReady`), module/UI note, migration policy, process-death
+method, measured sizes. Dependency record: Room 2.8.5 (Apache-2.0), serialization 1.9.0
+(Apache-2.0; newest stable compatible with Kotlin 2.2.10 — 1.13.0 needs Kotlin 2.4.10),
+coroutines 1.9.0 (Apache-2.0; required by the requested `Flow` API and already the graph's version).
+
+### Open issues / questions
+
+1. **CI is unverified until the human pushes**; this session did not run any network git.
+2. **Lint: 3 new version advisories** (`kotlinx-serialization-json` 1.13.0,
+   `kotlinx-coroutines-core` 1.11.0, Kotlin serialization plugin 2.5.0). They are the same
+   `NewerVersionAvailable` category as the 6 pre-existing warnings and cannot be fixed without the
+   Kotlin/dependency alignment that needs approval (ADR 008 §2.1/§2.2). No suppression, baseline or
+   config change.
+3. **Autosave is not exercised by a shipped screen** because there is no editor until T-07. The
+   debouncer is unit-tested, Hilt-provided, and `onStop` flushes the singleton; T-07 must call
+   `submit()` on edits (ADR 008 §14).
+4. **`:feature:pages` depends on `:feature:camera`** to reuse `PageThumbnails` rather than duplicating
+   the EXIF/thumbnail code (ADR 008 §10). Revisit when a neutral image-preview module exists.
+5. **The process-death tests are host-orchestrated** (`tools/process_death_check.py`) and are not
+   part of `connectedDebugAndroidTest`, because `am force-stop` cannot be issued from inside the
+   instrumentation process. Running the app's connected suite without the script would run the two
+   phases in one process; the script is the authoritative check.
+6. **Emulator health**: after the instrumented runs, Pixel Launcher/System UI ANR-ed repeatedly and
+   `uiautomator dump` blocked on the live camera preview. The UI smoke used `screencap` + `input tap`
+   after force-stopping the launcher (and a clean reboot for the final run); this is emulator noise,
+   not app code (same class of issue as T-05). `docs/ENVIRONMENT.md` records the workaround.
+7. **Duplicate `addPage` for the same capture path** aborts on the primary key (no silent overwrite);
+   no UI can trigger it today, but a retry path in T-07 should handle it explicitly.
+8. **Backup**: `allowBackup` still includes the DB and `filesDir/pages` while `cacheDir` is not
+   backed up; the cache handles that as a miss, but whether pages should be backed up is an open
+   product question (ADR 008 §14.3).
+
+### Human checklist
+
+`docs/HUMAN_QUEUE.md` → "T-06": push/CI, then on the phone take 3 photos, open the pages screen,
+force-close and reopen (3 pages still there), delete one and restart (2 pages, gone); optional
+`run-as … ls files/pages` check.
