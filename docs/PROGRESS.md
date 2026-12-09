@@ -1311,3 +1311,47 @@ instrumented OK (7/7 on emulator-5554, API 36, x86_64)
 
 `docs/HUMAN_QUEUE.md` -> "T-05" (framing question removed; upright-hold, sideways-hold and real-page
 thumbnail steps added).
+
+## T-05 fix — detekt gate (CI red, 124 findings)  (branch: `slice/T-05-camera-capture`)
+
+Status: **DONE** locally; the CI re-run is a human item (nothing is pushed from this session).
+
+Trigger: GitHub CI failed the `build and test` job at detekt with `Analysis failed with 124 issues`
+— all 124 in `:feature:camera`, none in a test source set. The slice gates had been
+`assembleDebug lint test`, which does not run detekt; CI runs `./gradlew build test`, which does.
+Cause, per-rule fix and the full before/after counts are in `docs/DEBUG_LOG.md` (2026-12-09 entry).
+
+Changed:
+- `feature/camera/src/main/java/.../coords/{RotationDegrees,FrameNormalizer,CoordinateMapperConversions}.kt`
+  (new) and `{FrameSpec,Mat3,CoordinateMapper}.kt` — the four rotations, the row-major 3x3 layout
+  and the per-frame conversion maths each named/split once.
+- `feature/camera/src/main/java/.../exif/{JpegSource,ExifSegmentReader}.kt` (new) and
+  `{ExifOrientation,JpegDimensions}.kt` — a total, bounded read contract; format constants named;
+  the marker/IFD walkers rewritten as single-exit loops; a file that cannot be read reports why
+  through an `onFailure` callback instead of dropping the exception.
+- `feature/camera/src/main/java/.../camera/{CameraUseCases,ResolutionReporter}.kt` (new) and
+  `{CameraSession,ResolutionReport}.kt`, `.../ui/{CameraScreen,CameraDebugOverlay}.kt`,
+  `.../capture/{PageThumbnails,YPlaneAnalyzer}.kt` — long methods split, ARGB literals named,
+  single-exit helpers.
+- `AGENT_RULES.md` section 4.1 — `detekt` added to the per-slice gate, plus the rule that a slice is
+  not reported done until the same Gradle commands as CI's build job have been run (own commit).
+- `docs/DEBUG_LOG.md` — symptom with per-rule/per-file counts, then cause, fix and re-verification.
+
+Gates (all re-run after the fixes):
+```
+detekt (all modules) OK (0 issues, was 124)
+build test --no-daemon --stacktrace OK (CI build job command, 9m 1s)
+lint test OK (app 0 errors / 6 pre-existing version warnings; feature:camera "No issues found")
+test OK (56 unit tests: 55 feature:camera + 1 app, 0 failures — same tests as before)
+build_opencv.py --check OK (14 artifacts) | 16 KB check OK (32/32 libraries)
+instrumented OK (:core:imaging 20/20, :feature:camera 7/7, emulator-5554, then shut down)
+```
+
+Stubs added: none. Decisions/ADRs: none; no dependency, permission or config change
+(`config/detekt/detekt.yml` untouched, no suppression, no baseline).
+
+Open issues / questions:
+1. The CI run itself is unverified until the human pushes (`docs/HUMAN_QUEUE.md`, T-05).
+2. `MagicNumber` for *format* constants (JPEG markers, IFD offsets, matrix indices) is high volume
+   and low value even after naming; a config-level decision (e.g. a reviewed `ignoreNumbers`
+   extension) is proposed for the human, not taken.
