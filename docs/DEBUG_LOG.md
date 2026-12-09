@@ -139,3 +139,65 @@ Template:
 - Resolution: not a code regression. The T-04b 1029-1091 ms entry is an unreproducible
   environment outlier; the T-04 and T-04b numbers must not be compared across emulator sessions.
   No code was changed to chase it, and no device performance claim is made.
+
+## 2026-12-09 T-05 — CI fails at detekt with "Analysis failed with 124 issues"
+
+- Symptom: the GitHub Actions `build and test` job fails at the detekt task with
+  `> Analysis failed with 124 issues.` Locally the T-05 slice gates were `assembleDebug`, `lint`
+  and `test` (AGENT_RULES 4.1 at the time), none of which runs detekt; detekt only runs inside
+  `check`/`build`, which is what CI runs, so the slice was reported green while CI was red.
+  Reproduced on `slice/T-05-camera-capture` at `0caf40a` with `.\gradlew.bat detekt`
+  (`JAVA_HOME` set to the Android Studio JBR), full output saved to `detekt_before.txt` and the
+  XML report parsed per file/rule. All 124 issues are in `:feature:camera`; every other module
+  (including the 10 with no sources) is clean. No issue is in a test source set (the default
+  detekt config excludes `**/test/**` and `**/androidTest/**`).
+- The CI build job's Gradle command is exactly `./gradlew build test --no-daemon --stacktrace`
+  (`.github/workflows/ci.yml`, "Build and test"); `build` runs `check`, hence detekt, lint and the
+  unit tests. The same job also runs the two Python steps (`tools/build_opencv.py --check`,
+  `tools/check_16kb_alignment.py`), which do not use Gradle.
+- Counts by rule (before):
+
+  | rule | count |
+  |---|---:|
+  | `MagicNumber` | **100** |
+  | `SwallowedException` | **10** |
+  | `ReturnCount` | **5** |
+  | `CyclomaticComplexMethod` | **3** |
+  | `LongMethod` | **3** |
+  | `TooManyFunctions` | **2** |
+  | `MaxLineLength` | **1** |
+  | **total** | **124** |
+
+- Counts by file (before; numbers are findings, and the rule mix is in brackets):
+
+  | file | findings |
+  |---|---:|
+  | `exif/ExifOrientation.kt` | **47** (37 MagicNumber, 5 SwallowedException, 2 ReturnCount, 2 CyclomaticComplexMethod, 1 MaxLineLength) |
+  | `coords/Mat3.kt` | **30** (30 MagicNumber) |
+  | `exif/JpegDimensions.kt` | **19** (12 MagicNumber, 5 SwallowedException, 1 CyclomaticComplexMethod, 1 ReturnCount) |
+  | `coords/FrameSpec.kt` | **8** (8 MagicNumber) |
+  | `ui/CameraScreen.kt` | **7** (5 MagicNumber, 2 LongMethod) |
+  | `coords/CoordinateMapper.kt` | **7** (6 MagicNumber, 1 TooManyFunctions) |
+  | `camera/CameraSession.kt` | **2** (1 LongMethod, 1 TooManyFunctions) |
+  | `ui/CameraDebugOverlay.kt` | **1** (1 MagicNumber) |
+  | `capture/PageThumbnails.kt` | **1** (1 ReturnCount) |
+  | `capture/YPlaneAnalyzer.kt` | **1** (1 MagicNumber) |
+  | `camera/ResolutionReport.kt` | **1** (1 ReturnCount) |
+
+- Hypotheses for the cause (all confirmed by reading each site, see the resolution below):
+  1. `MagicNumber` is dominated by *format* constants: JPEG/EXIF marker bytes and IFD/TIFF
+     offsets (`0xFF`, `0xD8`, `0x0112`, `12`, `42`, `0x49`/`0x4D`), the four supported clockwise
+     rotations (`90`/`180`/`270`), row-major 3x3 matrix indices (`3`..`8`), ARGB literals, and a
+     byte mask. They are unexplained literals, not noise: the parsers spell the container layout
+     inline.
+  2. `SwallowedException` is the parsers' "malformed input is not an error" contract implemented
+     as `catch (IOException) { return NORMAL/null }` with the exception object unused.
+  3. `ReturnCount`/`CyclomaticComplexMethod` are the same parsers written as long guard chains
+     with many early `return null` exits.
+  4. `LongMethod`/`TooManyFunctions` are `CameraSession.bindUseCases` (81 lines, 17 functions in
+     the class) and `CameraScreen`/`CameraContent` (89/68 lines), whose layout and CameraX
+     construction are inline.
+- Experiment: fix each finding at its cause in code only — no `@Suppress`, no baseline, no
+  `tools:ignore`, no edit to `config/detekt/detekt.yml` — then re-run `detekt`, the CI Gradle
+  command, `lint test`, and the instrumented suites for `:feature:camera` and `:core:imaging`.
+- Result: see "Resolution" below.
