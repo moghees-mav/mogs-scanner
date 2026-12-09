@@ -2,8 +2,6 @@ package com.mogs.scanner.feature.camera.camera
 
 import android.content.Context
 import android.util.Log
-import android.util.Rational
-import android.util.Size
 import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -13,19 +11,15 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.MeteringPointFactory
 import androidx.camera.core.Preview
-import androidx.camera.core.ResolutionInfo
 import androidx.camera.core.TorchState
 import androidx.camera.core.UseCaseGroup
-import androidx.camera.core.ViewPort
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.mogs.scanner.feature.camera.BuildConfig
 import com.mogs.scanner.feature.camera.capture.PageCaptureStore
 import com.mogs.scanner.feature.camera.capture.YPlaneAnalyzer
+import com.mogs.scanner.feature.camera.capture.YPlaneFrame
 import com.mogs.scanner.feature.camera.coords.RectD
 import com.mogs.scanner.feature.camera.coords.SizePx
 import com.mogs.scanner.feature.camera.exif.ExifOrientation
@@ -101,6 +95,21 @@ class CameraSession(
     private var attached: Boolean = false
     private var analysisFrameCount: Int = 0
 
+    /** The analysis callback: counts frames and reports the first few in debug builds (spec 2.4). */
+    private val onAnalysisFrame: (YPlaneFrame) -> Unit = { frame ->
+        analysisFrameCount++
+        if (BuildConfig.DEBUG && analysisFrameCount <= ANALYSIS_FRAME_LOG_LIMIT) {
+            onEvent(
+                CameraSessionEvent.AnalysisFrame(
+                    size = SizePx(frame.width, frame.height),
+                    crop = frame.crop,
+                    rotationDegrees = frame.rotationDegrees,
+                    meanLuma = frame.meanLumaInCrop(),
+                ),
+            )
+        }
+    }
+
     /** The metering factory for tap-to-focus; in production `PreviewView.getMeteringPointFactory()`. */
     fun setMeteringPointFactory(factory: MeteringPointFactory) {
         meteringPointFactory = factory
@@ -151,7 +160,7 @@ class CameraSession(
      * Applies a display rotation to every use case, then rebinds: `ViewPort` rotation is fixed at
      * bind time, so a rotation change is a rebind rather than a field update (T-05 AC: handle
      * rotation and `targetRotation` updates). The shared viewport's aspect is derived from the new
-     * rotation inside [bindUseCases], so the rebind is what turns a portrait frame into a landscape
+     * rotation inside [CameraUseCases], so the rebind is what turns a portrait frame into a landscape
      * one and back (ADR 007 amendment 6.4).
      */
     fun updateTargetRotation(rotation: Int) {
@@ -249,56 +258,23 @@ class CameraSession(
 
     private fun bindUseCases(provider: ProcessCameraProvider) {
         val owner = lifecycleOwner ?: return
-        val providerSurface = surfaceProvider ?: return
+        val surface = surfaceProvider ?: return
+        val useCases = CameraUseCases(surfaceRotation)
         try {
             provider.unbindAll()
 
-            val previewUseCase = Preview.Builder()
-                .setResolutionSelector(previewResolutionSelector())
-                .setTargetRotation(surfaceRotation)
-                .build()
-            previewUseCase.setSurfaceProvider(providerSurface)
-
-            val analyzer = YPlaneAnalyzer { frame ->
-                analysisFrameCount++
-                // The first frames are the ones a human compares against the log (spec 2.4).
-                if (BuildConfig.DEBUG && analysisFrameCount <= ANALYSIS_FRAME_LOG_LIMIT) {
-                    onEvent(
-                        CameraSessionEvent.AnalysisFrame(
-                            size = SizePx(frame.width, frame.height),
-                            crop = frame.crop,
-                            rotationDegrees = frame.rotationDegrees,
-                            meanLuma = frame.meanLumaInCrop(),
-                        ),
-                    )
-                }
-            }
-            val analysisUseCase = ImageAnalysis.Builder()
-                .setResolutionSelector(analysisResolutionSelector())
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                .setTargetRotation(surfaceRotation)
-                .build()
-            analysisUseCase.setAnalyzer(analysisExecutor, analyzer)
-
-            val captureUseCase = ImageCapture.Builder()
-                .setResolutionSelector(captureResolutionSelector())
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setTargetRotation(surfaceRotation)
-                .build()
-
-            val framing = ViewPortFraming.forDisplayRotation(surfaceRotation)
-            val viewPort = ViewPort.Builder(
-                Rational(framing.aspectWidth, framing.aspectHeight),
-                surfaceRotation,
+            val previewUseCase = useCases.preview().also { it.setSurfaceProvider(surface) }
+            val analysisUseCase = useCases.analysis(
+                analyzer = YPlaneAnalyzer(onAnalysisFrame),
+                executor = analysisExecutor,
             )
-                .setScaleType(ViewPort.FILL_CENTER)
-                .build()
+            val captureUseCase = useCases.capture()
+
             val group = UseCaseGroup.Builder()
                 .addUseCase(previewUseCase)
                 .addUseCase(analysisUseCase)
                 .addUseCase(captureUseCase)
-                .setViewPort(viewPort)
+                .setViewPort(useCases.viewPort())
                 .build()
 
             val boundCamera = provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group)
@@ -312,12 +288,12 @@ class CameraSession(
                 onEvent(CameraSessionEvent.TorchChanged(state == TorchState.ON))
             }
 
-            val report = buildResolutionReport(
-                previewUseCase,
-                analysisUseCase,
-                captureUseCase,
-                boundCamera,
-                framing,
+            val report = ResolutionReporter.report(
+                rotation = surfaceRotation,
+                preview = previewUseCase,
+                analysis = analysisUseCase,
+                capture = captureUseCase,
+                camera = boundCamera,
             )
             if (BuildConfig.DEBUG) {
                 report.logLines().forEach { Log.d(TAG, "resolution $it") }
@@ -338,52 +314,17 @@ class CameraSession(
         }
     }
 
-    private fun buildResolutionReport(
-        previewUseCase: Preview,
-        analysisUseCase: ImageAnalysis,
-        captureUseCase: ImageCapture,
-        boundCamera: Camera,
-        framing: ViewPortFraming,
-    ): ResolutionReport {
-        // `getResolutionInfo()` exists on each concrete use case, not on the `UseCase` base class,
-        // so the three entries are built explicitly rather than in a loop.
-        val entries = listOf(
-            resolutionEntry("Preview", REQUESTED_DESCRIPTIONS[0], previewUseCase.resolutionInfo),
-            resolutionEntry("ImageAnalysis", REQUESTED_DESCRIPTIONS[1], analysisUseCase.resolutionInfo),
-            resolutionEntry("ImageCapture", REQUESTED_DESCRIPTIONS[2], captureUseCase.resolutionInfo),
-        )
-        val sensorRotation = boundCamera.cameraInfo.sensorRotationDegrees
-        return ResolutionReport(
-            requested = "requested: 4:3 sensor buffers for all three, capture <= " +
-                "$MAX_CAPTURE_MEGAPIXELS MP; sensor rotation $sensorRotation",
-            viewport = framing,
-            useCases = entries,
-        )
-    }
-
-    private fun resolutionEntry(
-        name: String,
-        requested: String,
-        info: ResolutionInfo?,
-    ): UseCaseResolution = UseCaseResolution(
-        useCase = name,
-        requested = requested,
-        actual = info?.resolution?.let { SizePx(it.width, it.height) },
-        crop = info?.cropRect?.let {
-            RectD(it.left.toDouble(), it.top.toDouble(), it.right.toDouble(), it.bottom.toDouble())
-        },
-        rotationDegrees = info?.rotationDegrees,
-        source = ResolutionSource.RESOLUTION_INFO,
-    )
-
     /**
      * Reads the stored file back: its own SOF size and its EXIF orientation are the actual capture
      * geometry (spec 2.4: never the requested size), and they are what the mapper assumes.
      */
     private fun readBackCapture(file: File, useCase: ImageCapture): CameraSessionEvent {
-        val storedSize = JpegDimensions.read(file)
-            ?: return CameraSessionEvent.CaptureFailed("captured file has no readable JPEG frame header")
-        val orientation = ExifOrientation.fromJpeg(file)
+        val storedSize = JpegDimensions.read(file) { error ->
+            Log.w(TAG, "captured JPEG has no readable frame header: ${file.name}", error)
+        } ?: return CameraSessionEvent.CaptureFailed("captured file has no readable JPEG frame header")
+        val orientation = ExifOrientation.fromJpeg(file) { error ->
+            Log.w(TAG, "captured JPEG has no readable EXIF orientation: ${file.name}", error)
+        }
         val captureResolution = useCase.resolutionInfo?.resolution?.let { SizePx(it.width, it.height) }
         return CameraSessionEvent.CaptureSaved(
             file = file,
@@ -393,44 +334,9 @@ class CameraSession(
         )
     }
 
-    private fun baseSelector(): ResolutionSelector.Builder =
-        ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-
-    private fun previewResolutionSelector(): ResolutionSelector = baseSelector().build()
-
-    private fun analysisResolutionSelector(): ResolutionSelector = baseSelector()
-        .setResolutionStrategy(
-            ResolutionStrategy(
-                Size(ANALYSIS_BOUND_WIDTH, ANALYSIS_BOUND_HEIGHT),
-                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
-            ),
-        )
-        .build()
-
-    private fun captureResolutionSelector(): ResolutionSelector = baseSelector()
-        .setResolutionStrategy(
-            ResolutionStrategy(
-                Size(CAPTURE_BOUND_WIDTH, CAPTURE_BOUND_HEIGHT),
-                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER,
-            ),
-        )
-        .build()
-
     companion object {
         private const val TAG = "MogsCamera"
-        private const val ANALYSIS_BOUND_WIDTH = 960
-        private const val ANALYSIS_BOUND_HEIGHT = 720
-        private const val CAPTURE_BOUND_WIDTH = 4000
-        private const val CAPTURE_BOUND_HEIGHT = 3000
-        private const val MAX_CAPTURE_MEGAPIXELS = 12
         private const val FOCUS_AUTO_CANCEL_SECONDS = 3L
         private const val ANALYSIS_FRAME_LOG_LIMIT = 3
-
-        private val REQUESTED_DESCRIPTIONS = listOf(
-            "4:3 (device default)",
-            "4:3 <= ${ANALYSIS_BOUND_WIDTH}x$ANALYSIS_BOUND_HEIGHT",
-            "4:3 <= ${CAPTURE_BOUND_WIDTH}x$CAPTURE_BOUND_HEIGHT",
-        )
     }
 }
