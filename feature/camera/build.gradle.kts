@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
@@ -10,6 +11,13 @@ android {
 
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildFeatures {
+        compose = true
+        // `BuildConfig.DEBUG` gates the requested-vs-actual resolution logging (spec 2.4).
+        buildConfig = true
     }
 
     compileOptions {
@@ -20,4 +28,31 @@ android {
 
 dependencies {
     api(project(":core:model"))
+
+    // Compose UI for the capture screen.
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core.ktx)
+
+    // State holder. `api` because the screen's ViewModel type crosses the module boundary into
+    // :app, which obtains it from the Activity's ViewModelStoreOwner.
+    api(libs.androidx.lifecycle.viewmodel)
+
+    // CameraX (T-05, ADR 007).
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.androidx.concurrent.futures)
+
+    testImplementation(libs.junit)
+
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    // AC4: the EXIF/orientation consistency test calls into :core:imaging's cv::imread probe,
+    // which exists only in the debug variant.
+    androidTestImplementation(project(":core:imaging"))
 }

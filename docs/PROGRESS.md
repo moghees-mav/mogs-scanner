@@ -840,7 +840,7 @@ Human checklist:
 
 ## T-04c Geometric-fidelity analysis, metric controls and candidate dewarp models  (branch: slice/T-04c-fidelity-analysis, commits: 922371d ADR 006 protocol frozen before measuring, 658e040 analysis + results, 1fc7987 human-queue follow-ups)
 
-Status: **DONE-PENDING-HUMAN** � the analysis is complete and verified; **no candidate was
+Status: **DONE-PENDING-HUMAN** — the analysis is complete and verified; **no candidate was
 adopted** under the frozen decision rule, and the human decision (whether to re-open the metric) is
 queued. No C++, JNI, Kotlin or generator change; nothing was ported.
 
@@ -859,7 +859,7 @@ queued. No C++, JNI, Kotlin or generator change; nothing was ported.
    worst-curl heavy samples and an attribution with numbers. Headline: the boundary ring is 11.9%
    of the points but carries 30.8% of the squared error on heavy; the spline boundary deviates from
    the GT border by up to 3.05 px on heavy (mean 0.066 px) with a mixed sign (signed mean -0.017 px,
-   worst outward +2.39 px) � under-sampling, not a one-sided underfit; after a global scale fit the
+   worst outward +2.39 px) — under-sampling, not a one-sided underfit; after a global scale fit the
    horizontal-scale error tracks the page's own image compression at r = 0.94-0.999 for every model,
    i.e. the residual is curl/depth, not a mapping bug. C1 removes the vertical non-uniformity almost
    completely (sy span 0.987-1.016 vs C0's 0.807-1.227).
@@ -868,8 +868,8 @@ queued. No C++, JNI, Kotlin or generator change; nothing was ported.
    clean and jittered, 0 failures. C1/C2 cut heavy RMS 26.8% (29.626 -> 21.674) and moderate 44.5%
    (15.673 -> 8.696) versus C0, beat the homography on both, and improve hcv on heavy (0.262 vs
    0.300 / 0.290); C3 is a smaller, v-only gain (26.358). **Decision rule: no candidate meets it.**
-   C1 and C2 fail exactly one of the 16 conditions � moderate/jittered hcv 0.10905 / 0.10885 versus
-   the homography's 0.10667 (C0 0.15268) � and that condition is ring-only: with the ring excluded
+   C1 and C2 fail exactly one of the 16 conditions — moderate/jittered hcv 0.10905 / 0.10885 versus
+   the homography's 0.10667 (C0 0.15268) — and that condition is ring-only: with the ring excluded
    C1/C2 beat the homography in all four required tier/mode combinations (0.0955/0.0956 vs
    0.0971/0.0973 and 0.2336/0.2345 vs 0.2618). The rule was not loosened. Straightness passes
    everywhere (worst margin -0.014 px).
@@ -894,34 +894,34 @@ queued. No C++, JNI, Kotlin or generator change; nothing was ported.
   over 66/65 samples and the 17-point apparent RMS gain is that exclusion. Editor default should
   stay 9 (T-07); cap the point count (already queued for the next C++ slice).
 - **GT contour on the analytic border (3):** yes, to ~1e-3 px (stored contour max 0.00102 px, mean
-  0.00034 px; 65-pt GT mesh border max 0.00077 px, mean 0.00007 px) � exactly the stored
+  0.00034 px; 65-pt GT mesh border max 0.00077 px, mean 0.00007 px) — exactly the stored
   quantisation. The generator is not modified and is not the source of any boundary mismatch.
 
 ### Changed
 
-- `docs/adr/006-fidelity-analysis.md` � new: frozen protocol, decision rule, metric controls,
+- `docs/adr/006-fidelity-analysis.md` — new: frozen protocol, decision rule, metric controls,
   candidate maths (C1/C2/C3), error-decomposition protocol, the addenda protocols, the results
   (R1-R5) and the recommendation (R6).
-- `tools/dewarp_ref/fidelity.py` � ring mask/split, per-point residuals, local scale maps, Pearson;
+- `tools/dewarp_ref/fidelity.py` — ring mask/split, per-point residuals, local scale maps, Pearson;
   `fidelity_stats` behaviour unchanged.
-- `tools/dewarp_ref/reference_dewarp.py` � extracted `build_boundaries()`/`Boundaries` so every
+- `tools/dewarp_ref/reference_dewarp.py` — extracted `build_boundaries()`/`Boundaries` so every
   candidate uses the same spline construction (behaviour identical; the 36 existing tests pass).
-- `tools/dewarp_ref/candidates.py` � new: 4-point double-precision DLT, C1 rectified Coons, C2
+- `tools/dewarp_ref/candidates.py` — new: 4-point double-precision DLT, C1 rectified Coons, C2
   rectified-arc-length boundaries, C3 projective v, ruled-only diagnostic, factory.
-- `tools/dewarp_ref/analysis.py` � new: shared per-sample analysis (ring split, boundary mismatch
+- `tools/dewarp_ref/analysis.py` — new: shared per-sample analysis (ring split, boundary mismatch
   with signed outward distance, scale maps, generalised jitter, analytic border, summaries).
-- `tools/dewarp_ref/metric_controls.py` � new: the three Step 1 controls.
-- `tools/dewarp_ref/evaluate_candidates.py` � new: all-200 evaluation + the frozen decision rule
+- `tools/dewarp_ref/metric_controls.py` — new: the three Step 1 controls.
+- `tools/dewarp_ref/evaluate_candidates.py` — new: all-200 evaluation + the frozen decision rule
   (sharded, because this sandbox blocks multiprocessing pipes).
-- `tools/dewarp_ref/decompose_error.py` � new: scale maps, quantiles, correlation, ring split for
+- `tools/dewarp_ref/decompose_error.py` — new: scale maps, quantiles, correlation, ring split for
   the three selected heavy samples.
-- `tools/dewarp_ref/evaluate_point_counts.py` � new: 5/9/13/17 points per edge, fold handling, GT
+- `tools/dewarp_ref/evaluate_point_counts.py` — new: 5/9/13/17 points per edge, fold handling, GT
   border check.
-- `tools/dewarp_ref/make_contact_sheet.py` � new: the six-row contact sheet.
-- `tools/dewarp_ref/tests/test_fidelity_analysis.py` � new: 26 tests.
-- `tools/dewarp_ref/README.md` � new commands and file table.
-- `.gitignore` � `/tools/dewarp_ref/out/` (analysis output, never committed).
-- `docs/HUMAN_QUEUE.md` � "Review follow-ups for the next C++ slice" (7 items, own commit).
+- `tools/dewarp_ref/make_contact_sheet.py` — new: the six-row contact sheet.
+- `tools/dewarp_ref/tests/test_fidelity_analysis.py` — new: 26 tests.
+- `tools/dewarp_ref/README.md` — new commands and file table.
+- `.gitignore` — `/tools/dewarp_ref/out/` (analysis output, never committed).
+- `docs/HUMAN_QUEUE.md` — "Review follow-ups for the next C++ slice" (7 items, own commit).
 
 ### Gates
 
@@ -965,3 +965,393 @@ Also `docs/HUMAN_QUEUE.md` next-C++-slice follow-ups (7 items from the review).
    drawn at flat fractions k/8, so "straight, evenly spaced, axis-aligned" is correct.
 3. **Section 11 second opinion:** review ADR 006 (protocol, results, recommendation) together with
    ADR 005. No code change is requested.
+
+---
+
+# M1 — Core loop
+
+## T-05 CameraX capture  (branch: `slice/T-05-camera-capture`, commits: 421e7f1 feature + unit tests, 5af0965 instrumented tests, faa4965 wider instrumented timeouts, c17d50b docs)
+
+Status: **DONE-PENDING-HUMAN** — every automatable AC is green (JVM tests, emulator instrumented
+tests including a real capture, debug/actual resolution logging on both a phone and the emulator).
+Real-camera behaviour (focus, exposure, torch, rotation, real capture) is **not** verified and is
+queued for the human; the AC for it is explicitly **not** marked done.
+
+### What was built
+
+1. **`CoordinateMapper`** (`:feature:camera`, pure Kotlin, no Android types): buffer -> analysis crop
+   -> display-normalized -> preview/ViewPort and EXIF-normalized full-res, plus the inverse of every
+   path. `ImageInfo.rotationDegrees`, the `ImageProxy` crop rect, `sensorToBufferTransformMatrix`
+   (cross-use-case mapping and reflection detection) and aspect mismatch are all handled explicitly;
+   the maths is written down in ADR 007 section 3 **before** the code, as AGENT_RULES 11 requires.
+   Tests were written first: rotations 0/90/180/270, crop-rect differences, aspect mismatch (4:3 in
+   a 9:16 and in a 2:1 view), mirroring composed with rotation, `sensorToBuffer` scale-only
+   cross-use-case agreement, perspective matrices, and round-trip identity for every pair within
+   1e-6. **Two expectations in my first draft were wrong** (the crop-translation test compared two
+   different crop widths, and the truncation test cut bytes after the APP1 segment); both were
+   corrected with the arithmetic spelled out, not by loosening a tolerance.
+2. **`ExifOrientation` + `JpegDimensions`**: hand-written JPEG/EXIF readers (both TIFF byte orders,
+   all 8 orientation values, missing APP1, truncation, non-JPEG). No `androidx.exifinterface` was
+   added; the orientation value maps to rotation/mirror/size-swap, which is what the mapper needs.
+3. **`CameraSession`**: `Preview` + `ImageAnalysis` + `ImageCapture` in one `UseCaseGroup` with one
+   4:3 `ViewPort` (FILL_CENTER), 12 MP capture cap (bound `4000x3000` = 12.0 MP) with
+   `FALLBACK_RULE_CLOSEST_LOWER`, analysis bounded at 960x720 with closest-lower-then-higher,
+   `STRATEGY_KEEP_ONLY_LATEST`, Y-plane-only analyzer that closes the `ImageProxy` in a `finally`,
+   tap-to-focus with `FocusMeteringAction`, torch, `targetRotation` updates with a rebind, and
+   unbind on detach. Requested vs actual resolutions come from the three use cases'
+   `getResolutionInfo()` (all three exist in 1.7.0, verified with `javap` on the resolved jars, not
+   from memory) plus the live `ImageProxy` and the stored JPEG's own SOF/EXIF.
+4. **Capture**: `filesDir/pages/<uuid>/original.jpg`, written by CameraX itself and never decoded,
+   re-encoded or reoriented. The stored size and EXIF orientation are read back from the file.
+5. **Screen + state**: `CameraViewModel` (`StateFlow`, `AndroidViewModel`, no `Activity`/`View`
+   references) and a minimal Compose screen (preview, shutter, tap-to-focus ring, torch toggle,
+   permission rationale, denied state with an "Open app settings" path, thumbnail-only result, debug
+   text). `:app` now launches on it; the template greeting is gone.
+
+### AC results
+
+- `CoordinateMapper` unit tests, rotations/crops/aspect/mirror/round-trip: **PASS** (24 tests;
+  worst round-trip error ~1e-13, asserted at 1e-6).
+- EXIF reader: **PASS** (10 tests, both byte orders, all 8 values, truncation -> NORMAL).
+- JPEG geometry + thumbnail subsampling: **PASS** (5 tests).
+- `ImageProxy` always closed, including when the callback throws: **PASS** (4 tests on the close
+  seam).
+- Shared `ViewPort` with three use cases bound on a real camera: **PASS** (emulator instrumented
+  test; three `ResolutionInfo` entries, analysis crop 3:4 in buffer = 4:3 upright).
+- Analysis 4:3 at <= 960x720, capture <= 12 MP: **PASS** on the emulator (640x480 crop 360x480;
+  capture 1280x960) and on the phone (960x720 crop 540x720; capture 3264x2448 = 8.0 MP, the largest
+  4:3 size the 3-stream combination supports under the 12 MP cap).
+- Capture to `filesDir/pages/<uuid>/original.jpg`: **PASS** (emulator instrumented capture, stored
+  720x960 with EXIF 6 -> upright 960x720; plus the path-layout test).
+- EXIF consistency against `cv::imread` for orientations 6, 3 and 8: **PASS** (dimensions and marker
+  cell agree; see below).
+- Debug requested-vs-actual text on screen: **PASS** on device (read back with `uiautomator dump`).
+- Real focus/exposure/torch/rotation/capture behaviour: **NEEDS HUMAN** (`docs/HUMAN_QUEUE.md`).
+
+### Verification
+
+```
+Gates: assembleDebug OK | lint OK (0 errors; feature:camera "No issues found") |
+       test OK (44 unit tests: 43 feature:camera + 1 app) | 16 KB check OK (24/24 libraries)
+Instrumented: 5/5 on Medium_Phone_API_36.1 (API 36, x86_64, 4 KB pages)
+```
+
+- Unit tests: `CoordinateMapperTest` 24, `ExifOrientationTest` 10, `JpegGeometryTest` 5,
+  `YPlaneAnalyzerTest` 4. Instrumented: `CameraSessionInstrumentedTest` 1 (33.5 s, real capture),
+  `ExifImreadConsistencyTest` 2, `PageCaptureStoreInstrumentedTest` 2.
+- **One instrumented run failed and is reported, not hidden**: on a loaded emulator (its launcher
+  was ANR-ing) the session test timed out at 20 s waiting for `CaptureSaved` — the event arrived
+  just after the deadline, and the failure message already listed it. The timeouts were widened
+  (ready 30 s, frame 20 s, capture 90 s) and the whole gate re-ran green (faa4965). The capture
+  itself took ~30 s on that emulator, which is the emulator, not the pipeline: the same test
+  finished the capture well inside 20 s on the earlier run and the phone binds and previews
+  immediately.
+- **The EXIF assumption holds**: the instrumented test writes a real JPEG with orientation 6, 3 and
+  8, and `cv::imread` (debug-only probe in `:core:imaging`) returns exactly the dimensions
+  `ExifOrientation.normalizeSize` predicts and puts the stored top-left marker in the 3x3 cell the
+  mapper predicts. No stop condition was triggered.
+- Red phase was kept local and uncommitted. Native code changed only by a debug-only probe
+  (`MOGS_DIAGNOSTIC_JNI`); the ASan/HWASan leak targets were not re-run because no shared native
+  path changed, and the 16 KB alignment check was re-run (24/24 pass).
+- Emulator (CameraX actually chose): Preview `1280x960` crop `720x960` rot 90; ImageAnalysis
+  `640x480` crop `360x480` rot 90; ImageCapture `1280x960` crop `720x960` rot 90; captured JPEG
+  stored `720x960` EXIF 6 -> `960x720`.
+- Phone **Xiaomi M2101K7BG, Android 12 (SDK 31), arm64-v8a** (`adb -s DAFYWCWGINK78DCA install
+  -r` succeeded; app launched and bound the camera): Preview `1600x1200` crop `900x1200` rot 90;
+  ImageAnalysis `960x720` crop `540x720` rot 90, mean luma 124.9; ImageCapture `3264x2448` crop
+  `1836x2448` rot 90. Available 4:3 JPEG sizes reported by the camera service include
+  `4624x3472` (16 MP, above the cap), `4096x3072`, `4032x3024`, `3280x2464`, `3264x2448`,
+  `2560x1920`, `1920x1440`, `1600x1200`, `1280x960`, `960x720`, `640x480`, `320x240`.
+  CameraX picked `3264x2448`, not the next size up (`3280x2464` or `4032x3024`), which is exactly
+  the OEM behaviour that "never trust the requested size" exists for.
+- **MIUI hid the app's own `Log.d` lines from `adb logcat`** on the phone, so the phone's numbers
+  were read from the on-screen debug overlay (via `uiautomator dump`), which renders the same
+  strings the debug log would contain. Stated rather than glossed: the phone logcat line could not
+  be captured.
+- **Launch destination**: installed and launched on both devices. On the emulator (fresh install,
+  permission not granted) the UI dump shows the rationale screen exactly as written
+  ("Camera access is needed to scan pages" + "Allow camera access"); the activity was
+  `topResumedActivity` with no `FATAL EXCEPTION` in logcat. On the phone the app launched straight
+  into the live preview with the debug overlay, the shutter button and the torch toggle. The
+  emulator's launcher ANR-ed twice during the UI dump (headless + swiftshader after the instrumented
+  run) and its dialog covered the screen; that is emulator health, not the app, and it is why the
+  emulator UI dump needed a `force-stop` of the launcher before it succeeded.
+
+### Changed
+
+- `gradle/libs.versions.toml` — CameraX 1.7.0 (core/camera2/lifecycle/view), concurrent-futures
+  1.3.0, lifecycle-viewmodel (same 2.11.1 pin).
+- `feature/camera/build.gradle.kts` — Compose + activity-compose + CameraX + test deps;
+  `buildConfig` on for the debug flag.
+- `feature/camera/src/main/AndroidManifest.xml` — `CAMERA` permission, optional
+  `android.hardware.camera.any` feature.
+- `feature/camera/src/main/java/.../coords/{Point2,SizePx,RectD,Mat3,FrameSpec,CoordinateMapper}.kt`
+- `feature/camera/src/main/java/.../exif/{ExifOrientation,JpegDimensions}.kt`
+- `feature/camera/src/main/java/.../capture/{PageCaptureStore,PageThumbnails,YPlaneAnalyzer}.kt`
+- `feature/camera/src/main/java/.../camera/{CameraSession,ResolutionReport}.kt`
+- `feature/camera/src/main/java/.../{CameraViewModel}.kt`, `.../ui/{CameraScreen,CameraDebugOverlay}.kt`,
+  `.../permissions/CameraPermissions.kt`
+- `feature/camera/src/test/java/...` — the four JVM test classes above.
+- `feature/camera/src/androidTest/java/...` — the three instrumented test classes + `TestJpegs`.
+- `core/imaging/{build.gradle.kts,src/main/cpp/CMakeLists.txt,src/main/cpp/mogs_jni.cpp}` — debug-only
+  `-DMOGS_BUILD_DIAGNOSTIC_JNI=ON` and the `cv::imread` probe under `#ifdef`.
+- `core/imaging/src/debug/java/.../diag/ImreadProbe.kt` — debug-only Kotlin half.
+- `app/src/main/java/com/mogs/scanner/MainActivity.kt` — the capture screen is the launch
+  destination; the template greeting is removed.
+- `docs/adr/007-camerax-capture.md`, `docs/briefs/T-05.md`, this entry, `docs/HUMAN_QUEUE.md`,
+  `docs/ENVIRONMENT.md`.
+- `docs/PROGRESS.md` — also repaired: it had 19 stray cp1252 bytes and was not valid UTF-8, which
+  made it unreadable by tooling (separate commit 7c9b92b).
+
+### Decisions / notes
+
+- **ADR 007** records the dependency set, licenses, size note (`camera-view` -> `camera-video` ->
+  Guava 32.0.1-android) and the coordinate-space maths.
+- `CameraSession` takes a `Preview.SurfaceProvider` and a `MeteringPointFactory` instead of a
+  `PreviewView`. That is what makes the instrumented test headless (a `SurfaceTexture` is the same
+  surface contract) and keeps a `View` out of anything that could outlive the screen.
+- Coroutines (`StateFlow`) are used through the existing transitive classpath (CameraX/Compose/
+  lifecycle expose `kotlinx-coroutines-core`); no coroutines pin was added, per the approved
+  dependency list. If a future dependency change removes that exposure, an explicit pin needs
+  approval.
+- `Preview` has no separate "requested size" (highest available 4:3 is requested), so its debug line
+  says "4:3 (device default)" and reports the actual `ResolutionInfo` size instead of inventing a
+  request.
+
+### Open issues / questions
+
+1. ~~**Framing orientation (product question).**~~ **Resolved 2026-12-04** by ADR 007 amendment 6:
+   the shared `ViewPort` is now 3:4 on a portrait display and 4:3 on a landscape one, so an upright
+   phone frames an upright portrait page. The old measurement is kept below as the "before" number:
+   `ViewPort(4:3, rotation=90)` was interpreted in the display frame, so on a portrait phone the
+   *upright* capture was 4:3 landscape (`1836x2448` stored, EXIF 6 -> `2448x1836`) and used 56.25%
+   of the capture buffer. The follow-up entry at the end of this section has the after numbers.
+2. **`camera-view` pulls Guava** (~2.6 MB) through `camera-video`. Acceptable for debug; the
+   release-gate size impact should be re-checked at M1 close (alternatives are in ADR 007).
+3. The analysis crop and the capture share a field of view on both the emulator and the phone
+   (aspect 4:3 after rotation, crop ratio 1:2 of the capture stream), and the instrumented test
+   asserts it, but only one real device has been measured.
+4. Carried from earlier slices: HWASan (arm64) run and the 16 KB *runtime* check on a 16 KB-page
+   device are still open; the camera fragmentation matrix (spec 7) has only Xiaomi coverage so far.
+
+### Human checklist
+
+See `docs/HUMAN_QUEUE.md` (T-05). Short form: permission rationale and denial path, preview
+orientation across rotation, tap-to-focus and its ring, torch on/off, shutter producing a thumbnail
+and a file under `filesDir/pages/<uuid>/original.jpg`, and holding the phone upright **and** sideways
+with a real page. The 4:3-vs-3:4 framing question is resolved (ADR 007 amendment 6).
+
+## T-05 follow-up — Portrait framing on a portrait display (ADR 007 amendment 6)  (branch: `slice/T-05-camera-capture`, commits: f9a05b3 ADR amendment, 75d3b46 EXIF/thumbnail fix, 87ca2bd viewport framing)
+
+Status: **DONE-PENDING-HUMAN** — the framing change is green in every automatable gate, the emulator
+instrumented suite covers it against a real camera, and the phone reports the new crops in both
+display rotations. A physical book page and a shutter tap on the phone remain human checks.
+
+### The decision (open issue 1)
+
+The `ViewPort` must follow the display orientation: upright portrait phone -> upright portrait
+preview and capture. The aspect is now **3:4** at display rotation 0/180 and **4:3** at 90/270, with
+`FILL_CENTER`, the same shared `ViewPort` for all three use cases, and the `ResolutionSelector`s
+untouched (4:3 sensor buffers, ~12 MP cap, closest-lower fallback). The reasoning, the CameraX
+mechanism and the arithmetic were written into ADR 007 section 6 **before** the code changed.
+
+Why the old constant was wrong, verified in the pinned `camera-core-1.7.0` rather than from memory:
+`ViewPorts.calculateViewPortRects` receives `cameraInfo.getSensorRotationDegrees(viewPort.rotation)`
+and applies `ImageUtil.getRotatedAspectRatio` to the display aspect (inverted for 90/270) before
+fitting the largest rect of that aspect into the sensor rect. A 4:3 *display* aspect on a
+90-degree-mounted sensor is therefore a 3:4 *buffer* crop, i.e. a landscape upright frame.
+
+### Sensor-area use, before -> after (the addendum asks for capture MP vs full 4:3 output MP)
+
+"Full 4:3 output" is the `ImageCapture` buffer the 12 MP-capped 4:3 selector resolves; the stored
+JPEG is the viewport crop of that buffer. Share = crop width / buffer width in portrait.
+
+| device | display | full 4:3 output | before: capture | before share | after: capture | after share |
+|---|---|---|---:|---:|---:|---:|
+| phone M2101K7BG | portrait (rot 0) | 3264x2448 = **7.99 MP** | 1836x2448 = **4.49 MP** | **56.25%** | 3264x2448 = **7.99 MP** | **100%** |
+| phone M2101K7BG | landscape (rot 90) | 3264x2448 = 7.99 MP | 3264x2448 = 7.99 MP | 100% | 3264x2448 = 7.99 MP | 100% |
+| emulator API 36 | portrait (rot 0) | 1280x960 = **1.23 MP** | 720x960 = **0.69 MP** | **56.25%** | 1280x960 = **1.23 MP** | **100%** |
+| emulator API 36 | landscape (rot 90) | 1280x960 = 1.23 MP | 1280x960 = 1.23 MP | 100% | 1280x960 = 1.23 MP | 100% |
+
+The portrait share is `2448/3264` and `960/1280` = **0.5625**: a 3:4 rect inside a 4:3 buffer keeps
+the full height and loses 25% of the width. In the new portrait configuration the buffer crop is the
+full 4:3 frame, so the captured sensor area equals the landscape case (the same 4:3 sensor area) and
+only the presentation rotates. The upright sizes are portrait: phone 2448x3264, emulator 960x1280.
+
+### Requested vs actual, measured this session (all three use cases, portrait)
+
+Emulator `Medium_Phone_API_36.1` (API 36, x86_64, sensor rotation 90), portrait (`ROTATION_0`),
+from the instrumented session report:
+
+| use case | requested | actual buffer | crop | rot | upright crop | share of buffer |
+|---|---|---|---|---|---:|---:|
+| Preview | 4:3 (device default) | 1280x960 | **1280x960** | 90 | 960x1280 | 100% |
+| ImageAnalysis | 4:3 <= 960x720 | 640x480 | **640x480** | 90 | 480x640 | 100% |
+| ImageCapture | 4:3 <= 4000x3000 | 1280x960 | **1280x960** | 90 | 960x1280 | 100% |
+
+The captured JPEG: stored **1280x960**, EXIF **6**, upright **960x1280** (portrait). After the same
+session's `ROTATION_90` rebind the report is viewport 4:3 at display rotation 90 with all three
+crops full-buffer `rot 0` (upright 1280x960 / 640x480 / 1280x960): a rotation change rebinds with the
+new aspect.
+
+Phone Xiaomi M2101K7BG (Android 12, SDK 31, arm64-v8a, sensor rotation 90), read from the debug
+overlay with `uiautomator dump` (MIUI hides the app's own `Log.d`):
+
+| display | use case | requested | actual buffer | crop | rot | upright crop |
+|---|---|---|---|---|---:|---|
+| portrait (rot 0) | Preview | 4:3 (device default) | 1600x1200 | **1600x1200** | 90 | 1200x1600 |
+| portrait (rot 0) | ImageAnalysis | 4:3 <= 960x720 | 960x720 | **960x720** | 90 | 720x960 |
+| portrait (rot 0) | ImageCapture | 4:3 <= 4000x3000 | 3264x2448 | **3264x2448** | 90 | 2448x3264 |
+| landscape (rot 90) | Preview | 4:3 (device default) | 1600x1200 | 1600x1200 | 0 | 1600x1200 |
+| landscape (rot 90) | ImageAnalysis | 4:3 <= 960x720 | 960x720 | 960x720 | 0 | 960x720 |
+| landscape (rot 90) | ImageCapture | 4:3 <= 4000x3000 | 3264x2448 | 3264x2448 | 0 | 3264x2448 |
+
+Before this change the same phone reported `Preview crop 900x1200`, `ImageAnalysis crop 540x720`,
+`ImageCapture crop 1836x2448` (all 56.25%), i.e. a 3:4 slice of each 4:3 buffer. The landscape run
+was taken after the app was already bound in portrait (forced with `wm user-rotation lock 1`), so it
+also demonstrates the runtime rebind on the phone, not just a fresh bind. The overlay printed
+`matches` for every line in both rotations and no `MISMATCH`.
+
+### Changed
+
+- `docs/adr/007-camerax-capture.md` — **section 6 amendment** (decision, verified mechanism, area
+  arithmetic, consequences, rejected alternatives), written before the code.
+- `feature/camera/src/main/java/.../camera/ViewPortFraming.kt` (new) — Android-free framing type:
+  display rotation -> 3:4 or 4:3, orientation/aspect checks with a one-pixel rounding tolerance
+  (`aspectWidth + aspectHeight` units), and the human-readable verdict strings.
+- `.../camera/CameraSession.kt` — the shared `ViewPort` is built from
+  `ViewPortFraming.forDisplayRotation(surfaceRotation)`; the report carries the framing.
+- `.../camera/ResolutionReport.kt` — the viewport plus each use case's upright crop and a
+  `matches`/`MISMATCH` verdict, so the debug overlay is the proof on screen.
+- `.../coords/FrameSpec.kt`, `.../coords/CoordinateMapper.kt` — one shared `uprightSizeOf` helper
+  instead of two copies of the rotation rule.
+- `.../ui/CameraScreen.kt` — `DisplayManager.DisplayListener` tracks the display rotation so a change
+  rebinds (and the aspect follows); the thumbnail frame takes the upright capture's aspect.
+- `.../CameraViewModel.kt` — the capture debug line states whether the upright page is portrait.
+- `.../capture/PageThumbnails.kt` — applies `ExifOrientation` (rotate, then mirror) to the
+  **downsampled** bitmap only, so the thumbnail is upright and portrait-shaped.
+- `.../exif/ExifOrientation.kt` — **fix:** values 5 (transpose) and 7 (transverse) had their rotations
+  swapped for the pipeline's "rotate, then mirror" order. Found while testing the thumbnail: an
+  independent `cv2.imread` probe puts a stored top-left marker in TL/TR/BR/BL for values 1..8, while
+  the old pair mapped 5 -> BR and 7 -> TL. Now 5 = 90 + mirror, 7 = 270 + mirror. The shipping path
+  (back camera, EXIF 6) is unaffected; the mirrored path is now correct instead of untested.
+- Tests: `ViewPortFramingTest` (new, 9 tests), `ExifOrientationMappingTest` (new, 2 tests),
+  `PageThumbnailsInstrumentedTest` (new, 2 tests), `CoordinateMapperTest` (+2, one expectation
+  rewritten with its arithmetic), `ExifOrientationTest` (5/7 table corrected),
+  `ExifImreadConsistencyTest` (widened from 3/6/8 to all eight values),
+  `CameraSessionInstrumentedTest` (portrait framing for all three use cases, the overlay verdict,
+  the EXIF-normalized portrait capture, and the landscape rebind).
+
+### AC results
+
+- Shared `ViewPort` is display-relative (3:4 portrait, 4:3 landscape): **PASS** — `ViewPortFramingTest`
+  9/9; the emulator and phone reports above show `viewport 3:4 at display rotation 0` with every
+  upright crop 3:4 portrait and `matches`.
+- Portrait preview/analysis/capture crops are portrait-shaped and 3:4 within rounding: **PASS** —
+  emulator `960x1280` / `480x640` / `960x1280` (all `|w*4 - h*3| = 0`), phone `1200x1600` / `720x960` /
+  `2448x3264` (all exactly 3:4). Instrumented assertion on the camera, not just a unit test.
+- Stored capture upright is portrait after EXIF normalization: **PASS (emulator)** — stored
+  `1280x960`, EXIF 6 -> `960x1280`; the test also checks the stored buffer is 4:3 (one pixel of
+  rounding) and the upright shape is 3:4. Phone: crop measured `3264x2448` (the region the capture
+  writes); a shutter tap is a human item (see open issues).
+- A rotation change rebinds with the new aspect: **PASS** — instrumented `ROTATION_90` rebind within
+  the session (4:3 landscape, all crops full-buffer `rot 0`), and the phone's overlay switched from
+  the portrait to the landscape report on a running session.
+- `ResolutionSelector` unchanged (4:3, ~12 MP cap, closest-lower): **PASS** — the requested strings
+  and the actual capture sizes are the same as before (`3264x2448` phone, `1280x960` emulator);
+  only the crop changed.
+- `CoordinateMapperTest` expectations updated, no tolerance loosened: **PASS** — the portrait cover
+  fit is now `scale = max(1080/480, 2400/640) = 3.75`, offsets `-360/0`, edges `(-360,0)` and
+  `(1440,2400)`; the arithmetic is in the test.
+- Thumbnail upright for every EXIF value: **PASS** — `PageThumbnailsInstrumentedTest` 2/2, the red
+  marker's quadrant matches `cv::imread` for orientations 1..8; `ExifImreadConsistencyTest` all eight.
+- Orientation and screen lock audit (addendum 1): **PASS** — no `android:screenOrientation`,
+  `configChanges`, or `setRequestedOrientation` anywhere in the app or feature manifests
+  (`grep` over the repository: no matches), and none was added. Both devices' manifests allow all
+  rotations; the app follows the display rotation.
+
+### Gates
+
+```
+assembleDebug OK | lint OK (app: 0 errors, 6 pre-existing version warnings;
+                      feature:camera: "No issues found")
+test OK (55 feature:camera + 1 app unit tests, 0 failures)
+instrumented OK (7/7 on emulator-5554, API 36, x86_64)
+16 KB check OK (24/24 packaged libraries, ELF64 PT_LOAD align 0x4000)
+```
+
+- Emulator instrumented: `CameraSessionInstrumentedTest` 1 (14.2 s incl. capture and rebind),
+  `PageThumbnailsInstrumentedTest` 2, `ExifImreadConsistencyTest` 2, `PageCaptureStoreInstrumentedTest`
+  2. Run with `ANDROID_SERIAL=emulator-5554` so the phone is not a factor (see open issue 1).
+- The phone *app* build installed and ran with `adb -s DAFYWCWGINK78DCA install -r` and was measured
+  from the overlay in both rotations.
+
+### Open issues / questions
+
+1. **The phone cannot run the instrumented suite in this environment.** MIUI rejects installing a
+   new test package: `INSTALL_FAILED_USER_RESTRICTED` via `adb install`, and the Gradle test engine's
+   `INSTALL_GRANT_RUNTIME_PERMISSIONS` install fails with a `SecurityException`. With the phone
+   attached, `:feature:camera:connectedDebugAndroidTest` therefore exits non-zero (the emulator's 7
+   tests still pass) unless `ANDROID_SERIAL=emulator-5554` is set. App APK updates install fine. Not
+   a code problem; recorded in `docs/ENVIRONMENT.md`.
+2. **The phone's stored JPEG for the new framing is not measured.** MIUI also blocks input
+   injection (`input tap/keyevent` -> `INJECT_EVENTS`), so the shutter could not be tapped. The crop
+   is measured and the emulator proves stored == crop; the human checklist asks for the real page
+   photo and the thumbnail check.
+3. **Sensor mounts of 0/180 degrees** would get a 3:4 crop of the 4:3 buffer in portrait (56.25%
+   area) - still correctly oriented, but not the full frame. Both measured devices are 90-degree
+   mounts, where the crop is the full sensor. Nothing to fix unless a tablet-class device is in
+   scope.
+4. **The EXIF 5/7 fix touches `CoordinateMapper`'s mirrored path**, a Section 11 high-risk component.
+   It is covered on the JVM (`ExifOrientationMappingTest`) and on device against `cv::imread`
+   (`ExifImreadConsistencyTest`, all eight values), but it deserves the second-opinion review.
+5. Carried from earlier slices: HWASan (arm64) and the 16 KB *runtime* check on a 16 KB-page device.
+
+### Human checklist
+
+`docs/HUMAN_QUEUE.md` -> "T-05" (framing question removed; upright-hold, sideways-hold and real-page
+thumbnail steps added).
+
+## T-05 fix — detekt gate (CI red, 124 findings)  (branch: `slice/T-05-camera-capture`)
+
+Status: **DONE** locally; the CI re-run is a human item (nothing is pushed from this session).
+
+Trigger: GitHub CI failed the `build and test` job at detekt with `Analysis failed with 124 issues`
+— all 124 in `:feature:camera`, none in a test source set. The slice gates had been
+`assembleDebug lint test`, which does not run detekt; CI runs `./gradlew build test`, which does.
+Cause, per-rule fix and the full before/after counts are in `docs/DEBUG_LOG.md` (2026-12-09 entry).
+
+Changed:
+- `feature/camera/src/main/java/.../coords/{RotationDegrees,FrameNormalizer,CoordinateMapperConversions}.kt`
+  (new) and `{FrameSpec,Mat3,CoordinateMapper}.kt` — the four rotations, the row-major 3x3 layout
+  and the per-frame conversion maths each named/split once.
+- `feature/camera/src/main/java/.../exif/{JpegSource,ExifSegmentReader}.kt` (new) and
+  `{ExifOrientation,JpegDimensions}.kt` — a total, bounded read contract; format constants named;
+  the marker/IFD walkers rewritten as single-exit loops; a file that cannot be read reports why
+  through an `onFailure` callback instead of dropping the exception.
+- `feature/camera/src/main/java/.../camera/{CameraUseCases,ResolutionReporter}.kt` (new) and
+  `{CameraSession,ResolutionReport}.kt`, `.../ui/{CameraScreen,CameraDebugOverlay}.kt`,
+  `.../capture/{PageThumbnails,YPlaneAnalyzer}.kt` — long methods split, ARGB literals named,
+  single-exit helpers.
+- `AGENT_RULES.md` section 4.1 — `detekt` added to the per-slice gate, plus the rule that a slice is
+  not reported done until the same Gradle commands as CI's build job have been run (own commit).
+- `docs/DEBUG_LOG.md` — symptom with per-rule/per-file counts, then cause, fix and re-verification.
+
+Gates (all re-run after the fixes):
+```
+detekt (all modules) OK (0 issues, was 124)
+build test --no-daemon --stacktrace OK (CI build job command, 9m 1s)
+lint test OK (app 0 errors / 6 pre-existing version warnings; feature:camera "No issues found")
+test OK (56 unit tests: 55 feature:camera + 1 app, 0 failures — same tests as before)
+build_opencv.py --check OK (14 artifacts) | 16 KB check OK (32/32 libraries)
+instrumented OK (:core:imaging 20/20, :feature:camera 7/7, emulator-5554, then shut down)
+```
+
+Stubs added: none. Decisions/ADRs: none; no dependency, permission or config change
+(`config/detekt/detekt.yml` untouched, no suppression, no baseline).
+
+Open issues / questions:
+1. The CI run itself is unverified until the human pushes (`docs/HUMAN_QUEUE.md`, T-05).
+2. `MagicNumber` for *format* constants (JPEG markers, IFD offsets, matrix indices) is high volume
+   and low value even after naming; a config-level decision (e.g. a reviewed `ignoreNumbers`
+   extension) is proposed for the human, not taken.
