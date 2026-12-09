@@ -4,8 +4,10 @@ import android.app.Application
 import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.mogs.scanner.core.model.PageRepository
 import com.mogs.scanner.feature.camera.camera.CameraSessionEvent
 import com.mogs.scanner.feature.camera.capture.PageCaptureStore
 import com.mogs.scanner.feature.camera.capture.PageThumbnails
@@ -14,10 +16,12 @@ import com.mogs.scanner.feature.camera.exif.ExifOrientation
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /** Runtime camera permission, as the screen needs to render it. */
 enum class CameraPermissionState {
@@ -55,6 +59,7 @@ data class CameraUiState(
     val torchOn: Boolean = false,
     val capturing: Boolean = false,
     val captureError: String? = null,
+    val pageSaveError: String? = null,
     val focusTapView: Pair<Float, Float>? = null,
     val focusResult: FocusResult = FocusResult.NONE,
     val lastCapture: CaptureSummary? = null,
@@ -69,7 +74,10 @@ data class CameraUiState(
  * `CameraSession`, and everything that reaches this class arrives as a [CameraSessionEvent] or a
  * plain value (AGENT_RULES 7).
  */
-class CameraViewModel(application: Application) : AndroidViewModel(application) {
+class CameraViewModel(
+    application: Application,
+    private val repository: PageRepository,
+) : AndroidViewModel(application) {
 
     private val store = PageCaptureStore.forFilesDir(application.filesDir)
     private val _state = MutableStateFlow(CameraUiState())
@@ -177,6 +185,44 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+        saveCapturedPage(event)
+    }
+
+    /**
+     * T-06: the stored JPEG becomes a page row with its EXIF rotation. The JPEG itself is never
+     * touched; the repository appends the page to the default project.
+     */
+    private fun saveCapturedPage(event: CameraSessionEvent.CaptureSaved) {
+        viewModelScope.launch {
+            runCatching {
+                val project = repository.ensureDefaultProject()
+                repository.addPage(
+                    projectId = project.id,
+                    originalPath = event.file.absolutePath,
+                    exifRotation = event.orientation.rotationDegreesClockwise,
+                )
+            }.onSuccess { page ->
+                _state.update { state ->
+                    val summary = state.lastCapture
+                    if (summary?.filePath == event.file.absolutePath) {
+                        state.copy(
+                            pageSaveError = null,
+                            lastCapture = summary.copy(
+                                debugLines = summary.debugLines +
+                                    "page ${page.id.value} saved at revision ${page.revision}",
+                            ),
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }.onFailure { failure ->
+                if (failure is CancellationException) throw failure
+                _state.update {
+                    it.copy(pageSaveError = failure.message ?: "the captured page could not be saved")
+                }
+            }
+        }
     }
 
     override fun onCleared() {
@@ -188,11 +234,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         const val THUMBNAIL_MAX_EDGE: Int = 256
 
         /**
-         * The factory :app uses with `Activity.viewModels()`. The ViewModel needs only the
-         * Application, which keeps the module Hilt-free and the screen testable.
+         * The factory :app uses with `Activity.viewModels()`. The repository arrives as the
+         * `:core:model` interface, so this module never sees Room (T-06).
          */
-        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
-            initializer { CameraViewModel(application) }
-        }
+        fun factory(application: Application, repository: PageRepository): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { CameraViewModel(application, repository) }
+            }
     }
 }
