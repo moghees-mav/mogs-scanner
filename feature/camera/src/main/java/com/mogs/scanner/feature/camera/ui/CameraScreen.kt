@@ -1,10 +1,12 @@
 package com.mogs.scanner.feature.camera.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
+import androidx.activity.ComponentActivity
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mogs.scanner.feature.camera.BuildConfig
 import com.mogs.scanner.feature.camera.CameraPermissionState
@@ -64,6 +67,24 @@ import com.mogs.scanner.feature.camera.permissions.hasCameraPermission
 import com.mogs.scanner.feature.camera.permissions.openAppSettings
 import com.mogs.scanner.feature.camera.permissions.rememberCameraPermissionLauncher
 
+/** The focus ring's "locked" green. */
+private const val FOCUS_DONE_ARGB = 0xFF7CD992
+
+/** The focus ring's "failed" red. */
+private const val FOCUS_FAILED_ARGB = 0xFFE57373
+
+/** The error text colour, used for capture and camera failures and for the denied state. */
+private const val ERROR_TEXT_ARGB = 0xFFFFB4AB
+
+/** The muted body-text colour (thumbnail debug lines, permission rationale). */
+private const val MUTED_TEXT_ARGB = 0xFFB0B0B0
+
+/** The screen's permission state: whether the camera may be used, and how to ask for it. */
+private class CameraPermission(val granted: Boolean, val request: () -> Unit)
+
+/** The live camera binding for the screen: the session plus the view it renders into. */
+private class CameraBinding(val session: CameraSession, val previewView: PreviewView)
+
 /**
  * The capture screen: preview, shutter, tap-to-focus, torch, and the runtime camera permission flow
  * (T-05 AC). State comes from [CameraViewModel]; this composable owns the `CameraSession` because a
@@ -74,13 +95,57 @@ fun CameraScreen(viewModel: CameraViewModel, modifier: Modifier = Modifier) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
+    val permission = rememberCameraPermission(viewModel, activity, context, lifecycleOwner)
 
-    var permissionGranted by remember { mutableStateOf(context.hasCameraPermission()) }
-    val launcher = rememberCameraPermissionLauncher { granted ->
-        permissionGranted = granted
-        if (!granted) {
+    if (!permission.granted) {
+        CameraPermissionGate(
+            state = state,
+            hasActivity = activity != null,
+            onRequest = permission.request,
+            onOpenSettings = { context.openAppSettings() },
+            modifier = modifier,
+        )
+        return
+    }
+
+    val binding = rememberCameraSession(viewModel, context, lifecycleOwner)
+    CameraContent(
+        state = state,
+        previewView = binding.previewView,
+        onShutter = {
+            if (!state.capturing) {
+                viewModel.onCaptureRequested()
+                binding.session.capture()
+            }
+        },
+        onTorch = { binding.session.setTorch(!state.torchOn) },
+        onTapToFocus = { x, y ->
+            viewModel.onFocusTap(x, y)
+            binding.session.focus(x, y)
+        },
+        modifier = modifier,
+    )
+}
+
+/**
+ * The camera permission and the launcher that requests it.
+ *
+ * Re-checked on every resume because the user may grant the permission in system settings while the
+ * screen is in the background, and a denial is classified as temporary or permanent so the gate can
+ * offer the right action.
+ */
+@Composable
+private fun rememberCameraPermission(
+    viewModel: CameraViewModel,
+    activity: ComponentActivity?,
+    context: Context,
+    owner: LifecycleOwner,
+): CameraPermission {
+    var granted by remember { mutableStateOf(context.hasCameraPermission()) }
+    val launcher = rememberCameraPermissionLauncher { result ->
+        granted = result
+        if (!result) {
             viewModel.onPermissionStateChanged(
                 if (activity?.shouldShowRequestPermissionRationale(CAMERA_PERMISSION) == true) {
                     CameraPermissionState.DENIED
@@ -91,48 +156,65 @@ fun CameraScreen(viewModel: CameraViewModel, modifier: Modifier = Modifier) {
         }
     }
 
-    // Re-check on every resume: the user may have granted the permission in system settings while
-    // the screen was in the background.
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                permissionGranted = context.hasCameraPermission()
+                granted = context.hasCameraPermission()
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(permissionGranted) {
-        if (permissionGranted) {
+    LaunchedEffect(granted) {
+        if (granted) {
             viewModel.onPermissionStateChanged(CameraPermissionState.GRANTED)
         }
     }
 
-    if (!permissionGranted) {
-        CameraPermissionGate(
-            state = state,
-            hasActivity = activity != null,
-            onRequest = { launcher.launch(CAMERA_PERMISSION) },
-            onOpenSettings = { context.openAppSettings() },
-            modifier = modifier,
-        )
-        return
-    }
+    return CameraPermission(granted) { launcher.launch(CAMERA_PERMISSION) }
+}
 
+/**
+ * Creates the preview view and the session, attaches the session for as long as the screen is
+ * composed, and rebinds when the display rotation changes (ADR 007 amendment 6.4).
+ */
+@Composable
+private fun rememberCameraSession(
+    viewModel: CameraViewModel,
+    context: Context,
+    owner: LifecycleOwner,
+): CameraBinding {
     val previewView = remember(context) {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
-    val session = remember(viewModel, context) { CameraSession(context) { viewModel.onSessionEvent(it) } }
+    val session = remember(viewModel, context) {
+        CameraSession(context) { viewModel.onSessionEvent(it) }
+    }
+    val rotation = rememberDisplayRotation()
+    DisposableEffect(owner, previewView) {
+        session.setMeteringPointFactory(previewView.meteringPointFactory)
+        session.attach(owner, previewView.surfaceProvider, rotation)
+        onDispose { session.detach() }
+    }
+    LaunchedEffect(rotation) { session.updateTargetRotation(rotation) }
+    return CameraBinding(session, previewView)
+}
 
-    // The shared viewport follows the display orientation (ADR 007 amendment 6), so the rotation has
-    // to be re-read when the display turns. A `DisplayListener` also covers a rotation that does not
-    // recreate the activity (no `configChanges` today, but the session must not depend on that).
+/**
+ * The display rotation, re-read through a `DisplayListener`: the shared viewport follows the display
+ * orientation, and a rotation that does not recreate the activity must still rebind the use cases
+ * (there is no `configChanges` today, but the session must not depend on that).
+ */
+@Composable
+private fun rememberDisplayRotation(): Int {
+    val context = LocalContext.current
+    val view = LocalView.current
     val displayManager = remember(context) { context.getSystemService(DisplayManager::class.java) }
-    var displayRotation by remember(view) {
+    var rotation by remember(view) {
         mutableIntStateOf(view.display?.rotation ?: Surface.ROTATION_0)
     }
     DisposableEffect(displayManager, view) {
@@ -148,7 +230,7 @@ fun CameraScreen(viewModel: CameraViewModel, modifier: Modifier = Modifier) {
                 override fun onDisplayChanged(displayId: Int) {
                     val display = view.display ?: return
                     if (display.displayId == displayId) {
-                        displayRotation = display.rotation
+                        rotation = display.rotation
                     }
                 }
             }
@@ -156,31 +238,7 @@ fun CameraScreen(viewModel: CameraViewModel, modifier: Modifier = Modifier) {
             onDispose { manager.unregisterDisplayListener(listener) }
         }
     }
-
-    DisposableEffect(lifecycleOwner, previewView) {
-        val surfaceProvider = previewView.surfaceProvider
-        session.setMeteringPointFactory(previewView.meteringPointFactory)
-        session.attach(lifecycleOwner, surfaceProvider, displayRotation)
-        onDispose { session.detach() }
-    }
-    LaunchedEffect(displayRotation) { session.updateTargetRotation(displayRotation) }
-
-    CameraContent(
-        state = state,
-        previewView = previewView,
-        onShutter = {
-            if (!state.capturing) {
-                viewModel.onCaptureRequested()
-                session.capture()
-            }
-        },
-        onTorch = { session.setTorch(!state.torchOn) },
-        onTapToFocus = { x, y ->
-            viewModel.onFocusTap(x, y)
-            session.focus(x, y)
-        },
-        modifier = modifier,
-    )
+    return rotation
 }
 
 /** Stateless body of the screen, so rotation and permission logic stay out of the layout code. */
@@ -204,21 +262,7 @@ private fun CameraContent(
             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
         }
 
-        state.focusTapView?.let { (x, y) ->
-            val ringColor = when (state.focusResult) {
-                FocusResult.FOCUSED -> Color(0xFF7CD992)
-                FocusResult.FAILED -> Color(0xFFE57373)
-                else -> Color.White
-            }
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    color = ringColor,
-                    radius = 30.dp.toPx(),
-                    center = Offset(x, y),
-                    style = Stroke(width = 2.dp.toPx()),
-                )
-            }
-        }
+        FocusRing(state = state)
 
         CameraDebugOverlay(
             lines = buildList {
@@ -233,36 +277,60 @@ private fun CameraContent(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             state.captureError?.let {
-                Text(text = it, color = Color(0xFFFFB4AB), fontSize = 13.sp)
+                Text(text = it, color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
             }
             state.cameraError?.let {
-                Text(text = "Camera unavailable: $it", color = Color(0xFFFFB4AB), fontSize = 13.sp)
+                Text(text = "Camera unavailable: $it", color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
             }
+            CaptureControls(state = state, onShutter = onShutter, onTorch = onTorch)
+        }
+    }
+}
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CaptureThumbnail(state = state)
+/** The tap-to-focus ring at the last tap point, coloured by the focus result. */
+@Composable
+private fun FocusRing(state: CameraUiState) {
+    val tap = state.focusTapView ?: return
+    val ringColor = when (state.focusResult) {
+        FocusResult.FOCUSED -> Color(FOCUS_DONE_ARGB)
+        FocusResult.FAILED -> Color(FOCUS_FAILED_ARGB)
+        else -> Color.White
+    }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        drawCircle(
+            color = ringColor,
+            radius = 30.dp.toPx(),
+            center = Offset(tap.first, tap.second),
+            style = Stroke(width = 2.dp.toPx()),
+        )
+    }
+}
 
-                Button(
-                    onClick = onShutter,
-                    enabled = state.cameraReady && !state.capturing,
-                    shape = CircleShape,
-                    modifier = Modifier.size(76.dp),
-                ) {
-                    Text(text = if (state.capturing) "..." else "Capture", fontSize = 12.sp)
-                }
+/** Thumbnail, shutter and torch toggle, kept on one row so the shutter stays centred. */
+@Composable
+private fun CaptureControls(state: CameraUiState, onShutter: () -> Unit, onTorch: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CaptureThumbnail(state = state)
 
-                if (state.torchAvailable) {
-                    TextButton(onClick = onTorch) {
-                        Text(text = if (state.torchOn) "Torch off" else "Torch on", color = Color.White)
-                    }
-                } else {
-                    Box(modifier = Modifier.width(64.dp))
-                }
+        Button(
+            onClick = onShutter,
+            enabled = state.cameraReady && !state.capturing,
+            shape = CircleShape,
+            modifier = Modifier.size(76.dp),
+        ) {
+            Text(text = if (state.capturing) "..." else "Capture", fontSize = 12.sp)
+        }
+
+        if (state.torchAvailable) {
+            TextButton(onClick = onTorch) {
+                Text(text = if (state.torchOn) "Torch off" else "Torch on", color = Color.White)
             }
+        } else {
+            Box(modifier = Modifier.width(64.dp))
         }
     }
 }
@@ -304,7 +372,7 @@ private fun CaptureThumbnail(state: CameraUiState) {
         if (BuildConfig.DEBUG) {
             Text(
                 text = summary.debugLines.joinToString("\n"),
-                color = Color(0xFFB0B0B0),
+                color = Color(MUTED_TEXT_ARGB),
                 fontSize = 9.sp,
             )
         }
@@ -334,7 +402,7 @@ private fun CameraPermissionGate(
             Text(
                 text = "MOGS reads pages through the camera. Photos stay on this device; the app has " +
                     "no storage permission and writes captures to its own private folder.",
-                color = Color(0xFFB0B0B0),
+                color = Color(MUTED_TEXT_ARGB),
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 12.dp),
             )
@@ -342,7 +410,7 @@ private fun CameraPermissionGate(
                 Text(
                     text = "Camera access is off. Enable it in Settings > Apps > MOGS > " +
                         "Permissions > Camera, then come back to this screen.",
-                    color = Color(0xFFFFB4AB),
+                    color = Color(ERROR_TEXT_ARGB),
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 16.dp),
                 )
