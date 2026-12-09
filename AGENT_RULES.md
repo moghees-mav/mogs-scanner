@@ -61,9 +61,21 @@ For every slice:
 ### 4.1 Per-slice (always)
 
 ```
-./gradlew assembleDebug lint test
+./gradlew assembleDebug detekt lint test
 ```
 
+- **Detekt is part of the gate.** `build`/`check` runs it, so a slice verified with only
+  `assembleDebug lint test` can be green locally and red in CI (T-05 did exactly that and failed CI
+  with `Analysis failed with 124 issues`).
+- **Before reporting a slice done, run the same Gradle commands that CI's build job runs** (and the
+  job's other offline steps). Read `.github/workflows/ci.yml` rather than assuming: the build job
+  currently runs `./gradlew build test --no-daemon --stacktrace`, plus
+  `python tools/build_opencv.py --check` and `python tools/check_16kb_alignment.py`. The list above
+  is the fast edit-loop subset; the CI command is the one that decides green.
+- Zero detekt findings, fixed at the cause: no `@Suppress`, no detekt baseline, no `tools:ignore`,
+  and no loosening of `config/detekt/detekt.yml`. A rule that only passes because a file was
+  refactored into smaller pieces is fixed; a rule that looks wrong for a whole category of code is
+  not — stop, and report the rule, its count, a one-line justification and a proposal.
 - Zero new lint errors. New warnings are **fixed at the cause**, never silenced: no `@Suppress`, no lint-baseline additions, no `tools:ignore`. If a warning genuinely cannot be fixed (generated or third-party code), record it in `docs/KNOWN_WARNINGS.md` with the reason and get human approval.
 - All tests pass. Do not delete, skip, or weaken a test to get green. If a test is wrong, fix it and explain why.
 - If native code changed: run the native test target (ASan/HWASan build where configured) and the 16 KB alignment check script.
