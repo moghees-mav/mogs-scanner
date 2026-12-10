@@ -332,3 +332,53 @@ reflective InputManager.getInstance"). Decisions:
 - The Android 16 / API 36 break is why the bump is not optional for this slice's tests; the full
   instrumented suites (`:feature:camera`, `:feature:pages`, `:data`, `:app`) were re-run after it,
   not just the new class.
+
+### 7.2 Layout rules for the capture screen (the 2026-12-09 phone-bug fix)
+
+Decision:
+
+1. **The shutter has its own fixed container.** A ring-and-dot graphic (80 dp, drawn with `Canvas`,
+   no text so it cannot wrap), `contentDescription = "Capture photo"`, in a bottom-centre `Box` of
+   fixed height (`shutterBarHeight` = 80 dp + 2 x 12 dp). Nothing else is ever laid out in that box,
+   so its position depends only on the window height and the navigation-bar inset.
+2. **The thumbnail is a fixed 56 dp slot** in the bottom-start corner. It is the same size before
+   and after a capture; the capture's status/path lines are no longer attached to it. This supersedes
+   amendment 6.4's "the frame takes the upright capture's aspect": the image keeps its own aspect
+   inside the fixed slot (`ContentScale.Fit`), so the page still reads upright, but the slot itself no
+   longer changes size when a capture arrives.
+3. **Status/path lines live only in the debug overlay**, which is debug-builds-only, collapsed by
+   default, opened by a small "Debug" button in the top row, capped at 240 dp and vertically
+   scrollable, and not composed at all while collapsed (so it cannot intercept a preview tap or the
+   tap-to-focus gesture).
+4. **One safe-drawing inset container.** The preview stays full-bleed; a sibling
+   `Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))` holds every control.
+   The top row therefore sits below the status bar and the bottom controls above the navigation bar,
+   in both orientations, and a side navigation bar in landscape is handled by the same modifier.
+5. **Torch control**: the visible label and the `contentDescription` both read "Torch: on" or
+   "Torch: off"; the displayed state still comes from `CameraInfo.getTorchState()` through
+   `CameraSession.setTorch`, so the behaviour is unchanged.
+6. **Landscape: the shutter stays bottom-centre** (the task allowed "right edge or bottom per your
+   design"). Rejected alternative: a full-height right-edge column, which needs a second set of inset
+   rules (right instead of bottom), a second set of bounds to test, and would cover part of the 4:3
+   landscape viewfinder. The bottom bar already sits above the gesture/navigation bar in both
+   orientations with no extra code, and the layout tests assert the same invariant in landscape
+   against the real system insets.
+
+Measured on `emulator-5554` (1080x2400, 420 dpi, insets 63 top / 63 bottom), debug build:
+
+| state | shutter bounds (px) | inside the safe area (y 63..2337)? |
+|---|---|---|
+| before the fix, before capture | `[440,2158][640,2358]` | no (21 px into the navigation bar) |
+| before the fix, after one capture | `[0,0][0,0]` | node gone (width starved) |
+| after the fix, before capture | `[435,2096][645,2305]` | yes, 32 px above the navigation bar |
+| after the fix, after one capture | `[435,2096][645,2305]` | yes (identical bounds) |
+| after the fix, after two captures | `[435,2096][645,2305]` | yes (identical bounds) |
+
+"Pages" moved from `[893,22][1059,148]` (41 px inside the status bar) to `[64,111][166,164]`
+(48 px below it). Thumbnail slot `[32,2158][179,2305]` (147 x 147 px = 56 dp). Expanded overlay:
+top y = 227 (below the top row, which ends at 190), 240 dp tall at most, scrollable.
+
+The regression tests in `:feature/camera` (`CameraControlsLayoutTest`) assert this contract
+(displayed, enabled, >= 72 dp and fully inside the system-bar-safe area) in the initial state, after
+a simulated capture with the long status lines, with the overlay expanded, after a second capture,
+and in portrait and landscape.

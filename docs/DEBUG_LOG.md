@@ -316,3 +316,114 @@ assertion after `force-stop`; the script now tolerates it and requires empty out
 Verification: `python tools/process_death_check.py --serial emulator-5554 ...` prints
 `PASS: three pages and their contours survived a real process kill`; `:data` instrumented 21/21 and
 `:feature:camera` 7/7 still pass. No test expectation was loosened.
+
+## 2026-12-09 - Camera screen: the shutter disappears after the first capture (phone report)
+
+Symptom (Xiaomi M2101K7BG, Android 12, portrait): after the first successful capture the shutter
+button is gone. A thumbnail and four lines of debug text (stored size, resolved size, file path,
+"page ... saved at revision 1") appear at the bottom instead. Rotating to landscape or restarting
+the app brings the shutter back. The same screenshots show "Pages" drawn under the status bar, the
+top debug box covering about a third to a half of the preview, and the shutter's "Capture" label
+wrapping inside a small circle.
+
+### Reproduction (emulator-5554, API 36, 1080x2400 at 420 dpi, gesture navigation)
+
+`dumpsys window` insets: statusBars `[0,0][1080,63]`, navigationBars `[0,2337][1080,2400]`, so the
+system-bar-safe area is x 0..1080, y 63..2337.
+
+Before the capture (`adb exec-out uiautomator dump`, debug build, camera granted, portrait):
+
+| node | bounds (px) | note |
+|---|---|---|
+| shutter (`android.widget.Button`, text "Capture") | `[440,2158][640,2358]` | 200x200 px = 76.2 dp; **bottom 2358 > 2337**, i.e. 21 px inside the gesture area |
+| "Pages" | `[893,22][1059,148]` | **top 22 < 63**, i.e. 41 px inside the status bar |
+| debug overlay box | `[37,37][1043,793]` | 756 px tall (31.5% of the screen), starts under the status bar |
+| shutter label node | `[503,2205][577,2311]` | "Capture" already wraps ("Capt/ure") in a 76 dp circle |
+
+After tapping the shutter at (540,2258) and waiting for the real CameraX capture:
+
+| node | bounds (px) | note |
+|---|---|---|
+| shutter (`android.widget.Button`) | **`[0,0][0,0]`** | zero-sized: invisible and untappable, still `clickable=true`/`enabled=true` |
+| capture status text (4 lines incl. the full path) | `[42,2043][1038,2358]` | 996 px wide, 315 px tall |
+| thumbnail (`ImageView`, "Last captured page") | `[477,1875][603,2043]` | inside the status text's column |
+
+Screenshots (git-ignored): `build/ui-check/emulator-before-capture.png`,
+`build/ui-check/emulator-after-capture.png`.
+
+### Hypothesis from the report, and the result
+
+Hypothesis: the bottom column lays the thumbnail/status text and the shutter out together, and the
+growing text pushes the shutter below the visible area.
+
+**Partly wrong.** The shutter does not move below the screen; it stays at the bottom and is
+*width-starved to 0x0* in place, which is why it "disappears" while the layout around it grows. The
+rest of the report is confirmed: same row, text and shutter in one flow, and no window insets.
+
+### Root causes
+
+1. **The shutter shares a `Row` with variable-length text.** `CaptureControls` is
+   `Row { thumbnail+debug text; Button(shutter); torch }` inside a bottom-aligned `Column`. The
+   debug `Text` is an unweighted child measured first, with the Row's whole remaining width; the
+   long file path makes it 996 px wide. The shutter is then measured with the ~0 px left, and
+   `Modifier.size(76.dp)` cannot exceed its incoming max-width constraint, so it is laid out at 0x0
+   (200x200 px before the capture). The same Row also grows from 200 px to 483 px tall, so the
+   thumbnail/status block occupies y 1875..2358.
+2. **No window insets.** Edge-to-edge is enabled in `MainActivity`, but the top row and the bottom
+   controls are placed 8/16 dp from the physical screen edges, which puts them inside the 63 px
+   status bar and the 63 px navigation bar (numbers above).
+3. **The debug overlay is always expanded in debug builds.** `CameraDebugOverlay` renders every
+   line with no maximum height, no scrolling and no toggle; with the 9 resolution/analysis lines it
+   is 756 px tall and starts at y=37, overlapping the status bar.
+4. **Text inside a 76 dp circle cannot fit.** The 12 sp "Capture" label wraps ("Capt/ure" on the
+   emulator, "Ca/ptu" on the phone) because a text label is used where a graphic belongs.
+
+### Fix (same commit as the regression tests)
+
+The layout is rebuilt around independent, inset-aware slots: the shutter lives in its own fixed
+bottom-centre container (a circular ring+dot graphic, no text, 80 dp target,
+`contentDescription = "Capture photo"`), the thumbnail moves to a fixed 56 dp slot at the
+bottom-start corner, the status/path lines move into a debug-only overlay that is collapsed by
+default, toggled by a small button, capped in height and scrollable, and a single
+`windowInsetsPadding(WindowInsets.safeDrawing)` container puts the top row below the status bar and
+the bottom controls above the navigation bar in both orientations. The torch control states its
+state in text and in `contentDescription`. Capture, storage and camera-session behaviour are
+unchanged.
+
+### Regression tests: red on the old layout, green after the fix
+
+The new instrumented Compose class is `:feature:camera` `CameraControlsLayoutTest` (6 tests). The red
+phase was run against the unmodified layout (test hooks only: the shutter's test tag and an
+internal, preview-slot-taking `CameraContent`; no layout change) and every test failed for its own
+reason, not for a test-infrastructure reason:
+
+| test | red-phase failure |
+|---|---|
+| `shutterIsDisplayedEnabledAndInsideTheSafeAreaInitially` | safe area `(0,63)-(1080,2337)`, shutter `(420,2158)-(620,2358)` -> 21 px into the navigation bar |
+| `shutterStaysInsideTheSafeAreaAfterACaptureWithLongStatusLines` | `The component with TestTag = 'camera_shutter' is not displayed!` (0x0) |
+| `shutterStaysInsideTheSafeAreaAfterASecondCaptureInARow` | same "not displayed" |
+| `shutterStaysInsideTheSafeAreaWithTheDebugOverlayExpanded` | no node with `TestTag = 'camera_debug_toggle'` (there is no toggle yet) |
+| `shutterStaysInsideTheSafeAreaInLandscape` | safe area `(0,63)-(2400,1017)`, shutter `(1080,838)-(1280,1038)` -> 21 px into the navigation bar |
+| `shutterIsACircularCaptureTargetWithADescription` | no node with `ContentDescription = 'Capture photo'` (old button's label was the text "Capture") |
+
+The first attempt at the red phase aborted all six in `Espresso.onIdle` with
+`NoSuchMethodException: android.hardware.input.InputManager.getInstance` - an environment failure
+(Android 16 removed that hidden API, pinned Espresso 3.5.1), not the bug. It was fixed first, in its
+own commit `chore: bump test-only espresso to 3.7.0` (ADR 007 amendment 7.1), before any red phase
+was claimed.
+
+### Verification after the fix
+
+- Instrumented `CameraControlsLayoutTest` on `emulator-5554`: **6/6 pass** (initial, simulated capture
+  with the long path, overlay expanded, second capture in a row, landscape, content description).
+- Real app on `emulator-5554` (debug build, real CameraX capture), `uiautomator dump`:
+  shutter `[435,2096][645,2305]` (210 x 209 px = 80 dp) before the capture, **the same bounds** after
+  the first capture and after the second one; `2358 -> 2305`, i.e. from 21 px inside the navigation
+  bar to 32 px above it. "Pages" `[893,22][1059,148] -> [64,111][166,164]`, i.e. 48 px below the
+  status bar. With the debug overlay collapsed there is no status/path text on screen; expanded, the
+  panel starts below the top row and is capped at 240 dp with scrolling.
+- Screenshots (git-ignored): `build/ui-check/emulator-fixed-after-capture.png`,
+  `build/ui-check/emulator-fixed-debug-expanded.png`.
+- The full gate results for the slice (build/test/detekt/lint, OpenCV check, 16 KB alignment, and
+  the `:feature:camera`, `:feature:pages`, `:data` and `:app` instrumented suites) are recorded in
+  the T-06b entry of `docs/PROGRESS.md`.

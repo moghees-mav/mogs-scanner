@@ -52,6 +52,10 @@ dependencies {
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    // T-06b: Compose layout regression tests. These are the same Compose-BOM-pinned test artifacts
+    // :app already uses, not a new library or version (see the slice entry in docs/PROGRESS.md).
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     // The Compose test rule syncs through Espresso; ui-test still declares espresso-core 3.5.0,
     // which crashes on API 36 (removed hidden InputManager.getInstance). Pin the catalog's 3.7.0
     // explicitly so this test APK gets the fix (ADR 007 amendment 7.1).
