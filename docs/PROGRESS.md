@@ -1531,3 +1531,139 @@ coroutines 1.9.0 (Apache-2.0; required by the requested `Flow` API and already t
 `docs/HUMAN_QUEUE.md` → "T-06": push/CI, then on the phone take 3 photos, open the pages screen,
 force-close and reopen (3 pages still there), delete one and restart (2 pages, gone); optional
 `run-as … ls files/pages` check.
+
+## T-06b Capture-screen layout: the shutter disappeared after the first capture  (branch: slice/T-06-page-storage, commits: c63c5c6 toolchain, be7834b fix + tests + records)
+
+Status: **DONE-PENDING-HUMAN** - every automatable AC is green (6 new Compose layout tests on the
+emulator, the full CI gate, and an emulator before/after dump of the real app). The real-phone
+three-photo run is the only open item and is queued in `docs/HUMAN_QUEUE.md`.
+
+Trigger: the phone report (Xiaomi M2101K7BG, Android 12, portrait) - after the first capture the
+shutter disappeared, the thumbnail and four debug lines appeared at the bottom, "Pages" was drawn
+under the status bar and the debug box covered a third of the preview. Root cause, hypothesis check,
+red phase and measurements: `docs/DEBUG_LOG.md` (2026-12-09 entry).
+
+### Root cause (verified, and different from the report's hypothesis)
+
+Not "the text pushes the shutter below the screen": the shutter is **width-starved to 0x0 in place**.
+It shared one `Row` with the thumbnail and the four status/path lines. The text is an unweighted Row
+child measured first, with the Row's whole remaining width; the long
+`.../pages/<uuid>/original.jpg` path made it 996 px wide, so the shutter was measured with ~0 px and
+`Modifier.size(76.dp)` could not exceed that. `uiautomator`: shutter `[440,2158][640,2358]` before the
+capture (already 21 px into the gesture area), `[0,0][0,0]` after it - still clickable and enabled, so
+invisible rather than gone. The top row sat 41 px inside the 63 px status bar, and the debug overlay
+had no maximum height, no scroll and no toggle.
+
+### What changed
+
+- `ui/CameraScreen.kt` - every control is now an independent slot of one Box inside a single
+  `windowInsetsPadding(WindowInsets.safeDrawing)` container (the preview stays full-bleed); the
+  layout rules are documented at `CameraContent`.
+- `ui/CameraControls.kt` (new) - the fixed top row ("Pages", debug toggle, torch), the fixed 56 dp
+  thumbnail slot, the error messages at a fixed offset above the shutter bar, and the shutter: an
+  80 dp ring-and-dot `Canvas` with `contentDescription = "Capture photo"`, no text, in its own
+  bottom-centre bar of fixed height.
+- `ui/CameraDebugOverlay.kt` - debug-only, collapsed by default, small toggle, 240 dp maximum height,
+  vertical scroll, not composed while collapsed; it now also carries the capture's status/path lines.
+- `gradle/libs.versions.toml`, `feature/camera/build.gradle.kts` (commit c63c5c6) - test-only
+  espresso 3.5.1 -> 3.7.0 (API 36 removed the hidden `InputManager.getInstance` that Espresso 3.5.1
+  reflects on) and the Compose test artifacts for the new tests; ADR 007 amendment 7.1.
+- Tests: `feature/camera/src/androidTest/.../ui/CameraControlsLayoutTest.kt` (6 tests),
+  `CameraLayoutTestActivity.kt` + `AndroidManifest.xml` (edge-to-edge host activity).
+- Docs: ADR 007 amendments 7.1 (test toolchain, licence) and 7.2 (layout rules + measurements);
+  `docs/DEBUG_LOG.md` root cause, red phase and after-numbers.
+
+### AC results
+
+- **Red phase on the old layout, for the right reason: PASS.** 6/6 tests failed with the expected
+  messages (shutter 21 px inside the navigation bar in portrait; "not displayed" after a capture;
+  missing debug toggle; 21 px inside the bar in landscape; missing content description). The first
+  attempt aborted in `Espresso.onIdle` for an environment reason and was fixed first (see above).
+- **Shutter displayed, enabled, >= 72 dp and inside the safe area: PASS** in all five required states
+  - initial, after a simulated capture with the long path/status lines, overlay expanded, second
+  capture in a row, and portrait/landscape. 6/6 instrumented tests.
+- **Shutter in its own fixed bottom container, never in a text flow: PASS** - `CaptureShutterBar`
+  contains only `ShutterButton`; the thumbnail and the messages are separate Box slots.
+- **Circular graphic, no wrapped text, `contentDescription = "Capture photo"`, >= 72 dp: PASS** -
+  80 dp (210 px at 2.625 density) `Canvas` ring + dot; the test asserts the tag and the description
+  resolve to the same node and that no "Capture" text exists any more.
+- **Thumbnail in a fixed slot, status/path lines only in the debug overlay: PASS** - 56 dp
+  bottom-start slot; with the overlay collapsed no status text is in the semantic tree (asserted),
+  expanded it is.
+- **Debug overlay debug-only, collapsed by default, toggle, maximum height, scrolling, no touch
+  interception when collapsed: PASS** - the panel is displayed, has a scroll action, its height stays
+  under half the safe height, and it is not composed at all while collapsed.
+- **Insets: top row below the status bar, bottom controls above the navigation bar, both
+  orientations: PASS** - measured on the emulator: "Pages" `[893,22][1059,148]` ->
+  `[64,111][166,164]`; shutter bottom `2358` -> `2305` against a navigation bar starting at `2337`.
+- **Torch: clear on/off state plus contentDescription, behaviour unchanged: PASS** - the label and the
+  description both read "Torch: on/off"; the shown state still comes from
+  `CameraInfo.getTorchState()`; the phone screenshot shows "Torch: off" below the status bar.
+- **Landscape keeps working: PASS** - the shutter stays bottom-centre above the bar in landscape too
+  (choice recorded in ADR 007 7.2); the landscape instrumented test passes, plus a phone landscape
+  screenshot.
+- **No behaviour change to capture, storage or the camera session: PASS** - `CameraSession`,
+  `CameraViewModel`, `:data` and the storage code are untouched.
+- **Real-phone three-photo run: NEEDS HUMAN** (`docs/HUMAN_QUEUE.md`, T-06b).
+
+### Gates
+
+```
+build test detekt lint --no-daemon --stacktrace: BUILD SUCCESSFUL in 7m (exit 0)
+detekt: 0 issues
+lint: app 0 errors, 8 warnings (all NewerVersionAvailable version advisories; was 9 - the espresso
+      3.5.1 advisory is cleared by the bump), :feature:camera "No issues found"
+unit tests: 84/84 (core:model 6, data 22, feature:camera 55, app 1), 0 failures
+python tools/build_opencv.py --check --abi arm64-v8a,x86_64: OK (14 artifacts)
+python tools/check_16kb_alignment.py --require-any app/build/intermediates/merged_native_libs:
+        PASS, 32/32 libraries, ELF64 PT_LOAD align 0x4000
+instrumented :feature:camera: 13/13 (7 existing + 6 new layout tests). One run had 1 failure: the
+       T-05 camera-binding test timed out after 30 s waiting for Ready with no events on a loaded
+       emulator; after an emulator reboot the whole suite re-ran green 13/13. Reported, not hidden.
+instrumented :data: 21/21
+instrumented :app: process-death seed + verify PASS ("three pages and their contours survived a real
+       process kill"), ExampleInstrumentedTest 1/1
+instrumented :feature:pages: no test classes exist (the connected task succeeds with 0 tests); its
+       grid is still covered only by the T-06 :app UI smoke
+emulator: shut down after the run (`adb emu kill`); the phone was detached before the end
+```
+
+Stubs added: none. `CameraLayoutTestActivity` lives in `src/androidTest` only.
+
+Decisions/ADRs: ADR 007 amendments **7.1** (test-only espresso 3.7.0; Apache-2.0; no shipped
+artifact; no Compose test artifact changed version) and **7.2** (layout rules, landscape choice,
+measured bounds).
+
+### Emulator evidence (real app, real CameraX capture, 1080x2400, insets 63 top / 63 bottom)
+
+| state | shutter bounds (px) |
+|---|---|
+| before the fix, before capture | `[440,2158][640,2358]` - 21 px into the navigation bar |
+| before the fix, after 1 capture | `[0,0][0,0]` - invisible |
+| after the fix, before capture | `[435,2096][645,2305]` |
+| after the fix, after 1 capture | `[435,2096][645,2305]` (identical) |
+| after the fix, after 2 captures | `[435,2096][645,2305]` (identical) |
+
+Thumbnail slot `[32,2158][179,2305]` (56 dp); the expanded overlay starts at y=227 and is capped at
+240 dp. Screenshots (git-ignored): `build/ui-check/emulator-before-capture.png`,
+`emulator-after-capture.png`, `emulator-fixed-after-capture.png`,
+`emulator-fixed-debug-expanded.png`, plus the phone `phone-after-fix.png` (landscape) and
+`phone-after-fix-portrait.png`.
+
+### Open issues / questions
+
+1. **The phone's three-photo run is the remaining device check** (`docs/HUMAN_QUEUE.md` T-06b). The
+   fixed build was installed on the phone and portrait + landscape screenshots were taken, but MIUI
+   blocks `adb shell input tap` (`INJECT_EVENTS`), so the shutter cannot be driven from the host.
+2. **Test-only dependency change:** espresso 3.5.1 -> 3.7.0 was approved by the human in-session and
+   is recorded in ADR 007 7.1. It is the only dependency change in this slice, affects the androidTest
+   classpath only, and clears one lint advisory.
+3. **`:feature:pages` has no instrumented tests** (none were ever written; T-06 covered the grid with
+   an `:app` UI smoke). Not added here: that is a separate test slice, unrelated to the shutter fix.
+4. Carried: CI is unverified until the human pushes; HWASan and the 16 KB runtime check remain open
+   from earlier slices.
+
+### Human checklist
+
+`docs/HUMAN_QUEUE.md` -> "T-06b": three upright photos in a row with the shutter always visible, the
+top row below the status bar, the pages screen, one landscape capture, and the debug overlay toggle.
