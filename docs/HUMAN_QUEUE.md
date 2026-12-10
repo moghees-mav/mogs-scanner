@@ -242,3 +242,38 @@ phone checks the spec requires on real captures.
 4. **No-regression spot check (unchanged from T-05):** one shutter tap still stores a JPEG and the
    debug line now also says `page <uuid> saved at revision 1`. A page-save failure (disk full,
    permission problem) shows `Page not saved: ...` in red instead of silently dropping the page.
+
+## T-06b — commit be7834b (fix + tests), c63c5c6 (espresso toolchain) — Status: OPEN
+
+The capture screen no longer loses the shutter: 6 instrumented Compose tests pass on the emulator in
+portrait and landscape, and an emulator dump shows identical shutter bounds before, after one capture
+and after two (`docs/DEBUG_LOG.md`, 2026-12-09). The fixed debug build is installed on the phone
+(DAFYWCWGINK78DCA); `build/ui-check/phone-after-fix.png` (landscape) and
+`phone-after-fix-portrait.png` show the top row below the status bar and the round shutter above the
+gesture bar. MIUI blocks `adb shell input tap` (`INJECT_EVENTS`), so the run below cannot be scripted
+from the host.
+
+1. **Three upright photos in a row.** Portrait, hold the phone upright and photograph three real pages
+   one after another without leaving the screen.
+   Expected: after every shutter tap the round shutter button stays in exactly the same place above
+   the gesture bar and stays tappable for the next photo; the thumbnail updates in the bottom-left
+   square slot; no debug text appears over the preview; nothing overlaps the status bar. (Before the
+   fix the button vanished after the first capture until rotation or a restart.)
+2. **Status bar.** Look at the top row: "Pages" on the left, "Debug" and "Torch: off" on the right.
+   Expected: all three sit fully below the status bar (clock, battery, signal) with no part clipped,
+   in portrait and in landscape.
+3. **Pages screen.** After the three photos, tap "Pages".
+   Expected: the header shows the current page count, the three new pages appear as upright
+   thumbnails in capture order; Back returns to the camera with the shutter still in place.
+4. **Landscape.** Rotate to landscape with the preview live, take one photo, rotate back.
+   Expected: the shutter stays bottom-centre above the gesture bar in landscape (deliberate choice,
+   ADR 007 amendment 7.2), the top row stays below the status bar, the preview keeps streaming after
+   the rebind, and the shutter does not move after the capture.
+5. **Debug overlay toggle.** Tap "Debug" at the top right.
+   Expected: a box appears below the top row with the resolution, analysis and capture lines
+   (including the page path). It is at most about a quarter of the screen tall and scrolls; the
+   shutter stays visible and usable. Tap "Debug" again: the box disappears and the preview is fully
+   touchable - tap the preview to focus and the focus ring must appear where you tapped.
+6. **Torch.** Tap "Torch: off".
+   Expected: the LED turns on and the label changes to "Torch: on" (driven by the camera's actual
+   state); tapping again turns it off. On a device without a flash the control is absent.

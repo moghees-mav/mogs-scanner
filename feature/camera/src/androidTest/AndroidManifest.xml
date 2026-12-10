@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  T-06b: the host activity for the Compose layout tests. It lives in the test APK on purpose: the
+  screen under test needs a state-driven host, not the real camera, and `:app`'s MainActivity has no
+  way to inject state. `configChanges` keeps the activity alive across the landscape test so the
+  Compose tree, not just a fresh activity, is what rotates.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="com.mogs.scanner.feature.camera.ui.CameraLayoutTestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+    </application>
+
+</manifest>

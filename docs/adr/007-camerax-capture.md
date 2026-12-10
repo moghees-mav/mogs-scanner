@@ -295,3 +295,90 @@ full 4:3 field of view.
   three use cases.
 - **A second `ViewPort` per orientation.** Would break the shared-crop guarantee that the analysis
   overlay and the capture describe the same field of view.
+
+## 7. Amendment 2026-12-09 — capture-screen layout and its test toolchain (T-06b)
+
+Phone bug: after the first capture the shutter disappeared (root cause and measurements in
+`docs/DEBUG_LOG.md`, 2026-12-09). This amendment records the two decisions that go beyond the
+original capture record: the test-toolchain bump needed to test the fix, and the layout rules the
+screen now follows.
+
+### 7.1 Test toolchain: `espresso-core` 3.5.1 -> 3.7.0 (own commit)
+
+The regression tests are Compose UI tests and `AndroidComposeTestRule` synchronises through Espresso.
+With the pinned `androidx.test.espresso:espresso-core` **3.5.1** every test aborted before its body on
+the API 36 emulator:
+
+```
+java.lang.RuntimeException: java.util.concurrent.ExecutionException:
+    java.lang.RuntimeException: java.lang.NoSuchMethodException:
+        android.hardware.input.InputManager.getInstance []
+    at androidx.test.espresso.Espresso.onIdle(Espresso.java:18)
+    at androidx.compose.ui.test.EspressoLink.runUntilIdle(EspressoLink.android.kt:82)
+```
+
+`InputManager.getInstance()` was removed in Android 16. Espresso **3.7.0** (stable, 2025-07-30)
+replaces that reflective call with `getSystemService` (release note: "use getSystemService instead of
+reflective InputManager.getInstance"). Decisions:
+
+- `gradle/libs.versions.toml` -> `espressoCore = "3.7.0"`. Test-only, **Apache-2.0** (same group and
+  license as before; no new artifact enters the app). `:app` androidTest already declared it;
+  `:feature:camera` androidTest now declares the same alias explicitly because
+  `androidx.compose.ui:ui-test` 1.10.4 still pulls espresso-core 3.5.0 transitively.
+- **No Compose test artifact changed version.** `ui-test-junit4` / `ui-test-manifest` 1.10.4 come from
+  the already-pinned Compose BOM 2026.02.01; only the transitive Espresso needed the override.
+- The shipped APK is unaffected (`androidTestImplementation` only, no `implementation` edge).
+- This also clears one of the six pre-existing `NewerVersionAvailable` lint advisories.
+- The Android 16 / API 36 break is why the bump is not optional for this slice's tests; the full
+  instrumented suites (`:feature:camera`, `:feature:pages`, `:data`, `:app`) were re-run after it,
+  not just the new class.
+
+### 7.2 Layout rules for the capture screen (the 2026-12-09 phone-bug fix)
+
+Decision:
+
+1. **The shutter has its own fixed container.** A ring-and-dot graphic (80 dp, drawn with `Canvas`,
+   no text so it cannot wrap), `contentDescription = "Capture photo"`, in a bottom-centre `Box` of
+   fixed height (`shutterBarHeight` = 80 dp + 2 x 12 dp). Nothing else is ever laid out in that box,
+   so its position depends only on the window height and the navigation-bar inset.
+2. **The thumbnail is a fixed 56 dp slot** in the bottom-start corner. It is the same size before
+   and after a capture; the capture's status/path lines are no longer attached to it. This supersedes
+   amendment 6.4's "the frame takes the upright capture's aspect": the image keeps its own aspect
+   inside the fixed slot (`ContentScale.Fit`), so the page still reads upright, but the slot itself no
+   longer changes size when a capture arrives.
+3. **Status/path lines live only in the debug overlay**, which is debug-builds-only, collapsed by
+   default, opened by a small "Debug" button in the top row, capped at 240 dp and vertically
+   scrollable, and not composed at all while collapsed (so it cannot intercept a preview tap or the
+   tap-to-focus gesture).
+4. **One safe-drawing inset container.** The preview stays full-bleed; a sibling
+   `Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))` holds every control.
+   The top row therefore sits below the status bar and the bottom controls above the navigation bar,
+   in both orientations, and a side navigation bar in landscape is handled by the same modifier.
+5. **Torch control**: the visible label and the `contentDescription` both read "Torch: on" or
+   "Torch: off"; the displayed state still comes from `CameraInfo.getTorchState()` through
+   `CameraSession.setTorch`, so the behaviour is unchanged.
+6. **Landscape: the shutter stays bottom-centre** (the task allowed "right edge or bottom per your
+   design"). Rejected alternative: a full-height right-edge column, which needs a second set of inset
+   rules (right instead of bottom), a second set of bounds to test, and would cover part of the 4:3
+   landscape viewfinder. The bottom bar already sits above the gesture/navigation bar in both
+   orientations with no extra code, and the layout tests assert the same invariant in landscape
+   against the real system insets.
+
+Measured on `emulator-5554` (1080x2400, 420 dpi, insets 63 top / 63 bottom), debug build:
+
+| state | shutter bounds (px) | inside the safe area (y 63..2337)? |
+|---|---|---|
+| before the fix, before capture | `[440,2158][640,2358]` | no (21 px into the navigation bar) |
+| before the fix, after one capture | `[0,0][0,0]` | node gone (width starved) |
+| after the fix, before capture | `[435,2096][645,2305]` | yes, 32 px above the navigation bar |
+| after the fix, after one capture | `[435,2096][645,2305]` | yes (identical bounds) |
+| after the fix, after two captures | `[435,2096][645,2305]` | yes (identical bounds) |
+
+"Pages" moved from `[893,22][1059,148]` (41 px inside the status bar) to `[64,111][166,164]`
+(48 px below it). Thumbnail slot `[32,2158][179,2305]` (147 x 147 px = 56 dp). Expanded overlay:
+top y = 227 (below the top row, which ends at 190), 240 dp tall at most, scrollable.
+
+The regression tests in `:feature/camera` (`CameraControlsLayoutTest`) assert this contract
+(displayed, enabled, >= 72 dp and fully inside the system-bar-safe area) in the initial state, after
+a simulated capture with the long status lines, with the overlay expanded, after a second capture,
+and in portrait and landscape.

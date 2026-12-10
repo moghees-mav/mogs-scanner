@@ -1,7 +1,6 @@
 package com.mogs.scanner.feature.camera.ui
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
@@ -9,27 +8,19 @@ import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,12 +29,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +46,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.mogs.scanner.feature.camera.BuildConfig
 import com.mogs.scanner.feature.camera.CameraPermissionState
 import com.mogs.scanner.feature.camera.CameraUiState
 import com.mogs.scanner.feature.camera.CameraViewModel
@@ -74,10 +64,25 @@ private const val FOCUS_DONE_ARGB = 0xFF7CD992
 private const val FOCUS_FAILED_ARGB = 0xFFE57373
 
 /** The error text colour, used for capture and camera failures and for the denied state. */
-private const val ERROR_TEXT_ARGB = 0xFFFFB4AB
+internal const val ERROR_TEXT_ARGB = 0xFFFFB4AB
 
-/** The muted body-text colour (thumbnail debug lines, permission rationale). */
+/** The muted body-text colour (permission rationale). */
 private const val MUTED_TEXT_ARGB = 0xFFB0B0B0
+
+/** The shutter's accessibility label, used as the click label and the content description. */
+internal const val SHUTTER_DESCRIPTION: String = "Capture photo"
+
+/** Test tag of the shutter control; the layout regression test locates it by this tag. */
+internal const val SHUTTER_TEST_TAG: String = "camera_shutter"
+
+/** Test tag of the small debug-overlay toggle. */
+internal const val DEBUG_TOGGLE_TEST_TAG: String = "camera_debug_toggle"
+
+/** Test tag of the expanded debug panel (the scrollable box). */
+internal const val DEBUG_PANEL_TEST_TAG: String = "camera_debug_panel"
+
+/** Test tag of the fixed-size thumbnail slot. */
+internal const val THUMBNAIL_TEST_TAG: String = "camera_thumbnail"
 
 /** The screen's permission state: whether the camera may be used, and how to ask for it. */
 private class CameraPermission(val granted: Boolean, val request: () -> Unit)
@@ -116,7 +121,9 @@ fun CameraScreen(
     val binding = rememberCameraSession(viewModel, context, lifecycleOwner)
     CameraContent(
         state = state,
-        previewView = binding.previewView,
+        preview = {
+            AndroidView(factory = { binding.previewView }, modifier = Modifier.fillMaxSize())
+        },
         onShutter = {
             if (!state.capturing) {
                 viewModel.onCaptureRequested()
@@ -246,17 +253,29 @@ private fun rememberDisplayRotation(): Int {
     return rotation
 }
 
-/** Stateless body of the screen, so rotation and permission logic stay out of the layout code. */
+/**
+ * Stateless body of the screen, so rotation and permission logic stay out of the layout code.
+ *
+ * Layout rules from the phone bug (T-06b, `docs/DEBUG_LOG.md` 2026-12-09):
+ * 1. every control is an **independent slot** of one Box, so no control's size or position can be
+ *    changed by another control's content (the shutter used to share a Row with the status text and
+ *    was measured to 0x0 by it);
+ * 2. all slots live inside [WindowInsets.safeDrawing], so the top row is below the status bar and
+ *    the bottom controls are above the navigation bar in both orientations;
+ * 3. the variable-length status/path lines live only in the debug overlay, which is collapsed by
+ *    default (see [CameraDebugOverlay]).
+ */
 @Composable
-private fun CameraContent(
+internal fun CameraContent(
     state: CameraUiState,
-    previewView: PreviewView,
+    preview: @Composable BoxScope.() -> Unit,
     onShutter: () -> Unit,
     onTorch: () -> Unit,
     onTapToFocus: (Float, Float) -> Unit,
     onOpenPages: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var debugExpanded by rememberSaveable { mutableStateOf(false) }
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         Box(
             modifier = Modifier
@@ -265,40 +284,35 @@ private fun CameraContent(
                     detectTapGestures { offset -> onTapToFocus(offset.x, offset.y) }
                 },
         ) {
-            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+            preview()
         }
 
         FocusRing(state = state)
 
-        CameraDebugOverlay(
-            lines = buildList {
-                addAll(state.resolutionLines)
-                state.analysisLine?.let { add(it) }
-            },
-            modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-        )
-
-        TextButton(
-            onClick = onOpenPages,
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-        ) {
-            Text(text = "Pages", color = Color.White)
-        }
-
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            state.captureError?.let {
-                Text(text = it, color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
-            }
-            state.pageSaveError?.let {
-                Text(text = "Page not saved: $it", color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
-            }
-            state.cameraError?.let {
-                Text(text = "Camera unavailable: $it", color = Color(ERROR_TEXT_ARGB), fontSize = 13.sp)
-            }
-            CaptureControls(state = state, onShutter = onShutter, onTorch = onTorch)
+        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            CameraTopArea(
+                state = state,
+                debugExpanded = debugExpanded,
+                onToggleDebug = { debugExpanded = !debugExpanded },
+                onTorch = onTorch,
+                onOpenPages = onOpenPages,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+            CaptureThumbnailSlot(
+                summary = state.lastCapture,
+                modifier = Modifier.align(Alignment.BottomStart).padding(edgePadding),
+            )
+            CameraStatusMessages(
+                state = state,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = shutterBarHeight),
+            )
+            CaptureShutterBar(
+                state = state,
+                onShutter = onShutter,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }
@@ -319,79 +333,6 @@ private fun FocusRing(state: CameraUiState) {
             center = Offset(tap.first, tap.second),
             style = Stroke(width = 2.dp.toPx()),
         )
-    }
-}
-
-/** Thumbnail, shutter and torch toggle, kept on one row so the shutter stays centred. */
-@Composable
-private fun CaptureControls(state: CameraUiState, onShutter: () -> Unit, onTorch: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CaptureThumbnail(state = state)
-
-        Button(
-            onClick = onShutter,
-            enabled = state.cameraReady && !state.capturing,
-            shape = CircleShape,
-            modifier = Modifier.size(76.dp),
-        ) {
-            Text(text = if (state.capturing) "..." else "Capture", fontSize = 12.sp)
-        }
-
-        if (state.torchAvailable) {
-            TextButton(onClick = onTorch) {
-                Text(text = if (state.torchOn) "Torch off" else "Torch on", color = Color.White)
-            }
-        } else {
-            Box(modifier = Modifier.width(64.dp))
-        }
-    }
-}
-
-/** The last capture: a thumbnail only, never a full-resolution bitmap (spec 2.4). */
-@Composable
-private fun CaptureThumbnail(state: CameraUiState) {
-    val summary = state.lastCapture
-    val thumbnail: Bitmap? = summary?.thumbnail
-    if (summary == null) {
-        Box(modifier = Modifier.size(64.dp))
-        return
-    }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        // The frame takes the upright capture's shape, so a portrait page reads as portrait here
-        // exactly as it does in the preview (ADR 007 amendment 6.4).
-        val uprightAspect = if (summary.normalizedSize.height > 0) {
-            summary.normalizedSize.width.toFloat() / summary.normalizedSize.height.toFloat()
-        } else {
-            1f
-        }
-        Box(
-            modifier = Modifier
-                .height(64.dp)
-                .aspectRatio(uprightAspect)
-                .border(1.dp, Color.White, RoundedCornerShape(4.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (thumbnail != null) {
-                Image(
-                    bitmap = thumbnail.asImageBitmap(),
-                    contentDescription = "Last captured page",
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text(text = "saving", color = Color.White, fontSize = 10.sp)
-            }
-        }
-        if (BuildConfig.DEBUG) {
-            Text(
-                text = summary.debugLines.joinToString("\n"),
-                color = Color(MUTED_TEXT_ARGB),
-                fontSize = 9.sp,
-            )
-        }
     }
 }
 
