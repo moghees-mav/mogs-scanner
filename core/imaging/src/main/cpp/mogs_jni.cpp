@@ -10,6 +10,7 @@
 
 #include "mogs/jni_util.h"
 #include "mogs/mat_holder.h"
+#include "mogs/normalize.h"
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_mogs_scanner_core_imaging_NativeImaging_nativeAdd(JNIEnv* env, jobject, jint lhs,
@@ -54,6 +55,38 @@ Java_com_mogs_scanner_core_imaging_NativeImaging_nativeOpenCvVersion(JNIEnv* env
   } catch (...) {
     mogs::jni::translateCurrentException(env);
     return nullptr;
+  }
+}
+
+namespace {
+
+std::string fromJavaString(JNIEnv* env, jstring value, const char* name) {
+  if (value == nullptr) {
+    throw std::invalid_argument(std::string(name) + " must not be null");
+  }
+  const char* utf = env->GetStringUTFChars(value, nullptr);
+  if (utf == nullptr) {
+    throw std::runtime_error(std::string("cannot read ") + name);
+  }
+  const std::string result(utf);
+  env->ReleaseStringUTFChars(value, utf);
+  return result;
+}
+
+}  // namespace
+
+// T-07a import: upright, EXIF-free, <= max_pixels JPEG. Pixels never cross JNI.
+extern "C" JNIEXPORT void JNICALL
+Java_com_mogs_scanner_core_imaging_NativeImaging_nativeNormalizeFile(
+    JNIEnv* env, jobject, jstring source_path, jstring destination_path, jlong max_pixels,
+    jint reduced) {
+  try {
+    const std::string source = fromJavaString(env, source_path, "sourcePath");
+    const std::string destination = fromJavaString(env, destination_path, "destinationPath");
+    mogs::normalize::normalizeFile(source, destination, static_cast<long long>(max_pixels),
+                                   static_cast<int>(reduced));
+  } catch (...) {
+    mogs::jni::translateCurrentException(env);
   }
 }
 
@@ -117,6 +150,70 @@ Java_com_mogs_scanner_core_imaging_diag_ImreadProbe_nativeProbe(JNIEnv* env, job
   } catch (...) {
     mogs::jni::translateCurrentException(env);
     return nullptr;
+  }
+}
+
+// T-07a test helpers. They exist so the JNI exception guard and the 108 MP no-OOM check can be
+// exercised on device without shipping either path or a giant fixture in the repo.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_mogs_scanner_core_imaging_diag_JniProbe_nativeExceptionGuardProbe(JNIEnv* env, jobject) {
+  try {
+    jclass original = env->FindClass("java/lang/IllegalStateException");
+    if (original == nullptr) {
+      return nullptr;
+    }
+    env->ThrowNew(original, "original exception");
+    // The helper must not clobber the pending exception with this second one.
+    mogs::jni::throwJava(env, "java/lang/IllegalArgumentException", "replacement exception");
+
+    jthrowable pending = env->ExceptionOccurred();
+    if (pending == nullptr) {
+      return env->NewStringUTF("<none>");
+    }
+    env->ExceptionClear();
+    jclass throwable_class = env->FindClass("java/lang/Throwable");
+    jclass class_class = env->FindClass("java/lang/Class");
+    if (throwable_class == nullptr || class_class == nullptr) {
+      return env->NewStringUTF("<unreadable>");
+    }
+    jmethodID get_class = env->GetMethodID(throwable_class, "getClass", "()Ljava/lang/Class;");
+    jmethodID get_name = env->GetMethodID(class_class, "getName", "()Ljava/lang/String;");
+    jobject pending_class = env->CallObjectMethod(pending, get_class);
+    jstring name = static_cast<jstring>(env->CallObjectMethod(pending_class, get_name));
+    if (env->ExceptionCheck() || name == nullptr) {
+      env->ExceptionClear();
+      return env->NewStringUTF("<unreadable>");
+    }
+    const char* chars = env->GetStringUTFChars(name, nullptr);
+    const std::string result = chars == nullptr ? "<unreadable>" : std::string(chars);
+    if (chars != nullptr) {
+      env->ReleaseStringUTFChars(name, chars);
+    }
+    return env->NewStringUTF(result.c_str());
+  } catch (...) {
+    mogs::jni::translateCurrentException(env);
+    return nullptr;
+  }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_mogs_scanner_core_imaging_diag_JniProbe_nativeWriteSyntheticJpeg(
+    JNIEnv* env, jobject, jstring path, jint width, jint height) {
+  try {
+    if (width < 1 || height < 1 ||
+        static_cast<long long>(width) * height > 120000000LL) {
+      throw std::invalid_argument("synthetic image size is outside the test bound");
+    }
+    const std::string destination = fromJavaString(env, path, "path");
+    // Single channel and one constant value: 108 MP of pixels, a very small JPEG, and no need for
+    // a Java Bitmap anywhere in the test.
+    const cv::Mat image(height, width, CV_8UC1, cv::Scalar(255));
+    const std::vector<int> parameters{cv::IMWRITE_JPEG_QUALITY, 40};
+    if (!cv::imwrite(destination, image, parameters)) {
+      throw std::runtime_error("cannot write synthetic JPEG: " + destination);
+    }
+  } catch (...) {
+    mogs::jni::translateCurrentException(env);
   }
 }
 

@@ -38,6 +38,7 @@ class PageRepositoryTest {
     private lateinit var testRoot: File
     private lateinit var pagesRoot: File
     private lateinit var derivedRoot: File
+    private lateinit var importTempRoot: File
 
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
@@ -48,6 +49,18 @@ class PageRepositoryTest {
         testRoot = File(context.cacheDir, "repository-test-${UUID.randomUUID()}").apply { mkdirs() }
         pagesRoot = File(testRoot, "pages").apply { mkdirs() }
         derivedRoot = File(testRoot, "derived").apply { mkdirs() }
+        importTempRoot = File(testRoot, "import-tmp").apply { mkdirs() }
+    }
+
+    @Test
+    fun startupCleanupRemovesImportTemporaryFiles() = runBlocking {
+        File(importTempRoot, "in-flight.tmp").writeText("partial")
+        File(importTempRoot, "nested").mkdirs()
+        File(importTempRoot, "nested/other.tmp").writeText("partial")
+
+        LocalPageFileOps(pagesRoot, derivedRoot, importTempRoot).clearImportTemp()
+
+        assertTrue(importTempRoot.listFiles().isNullOrEmpty())
     }
 
     @After
@@ -290,6 +303,10 @@ class PageRepositoryTest {
 
         override suspend fun pruneEmptyPageDirectories() {
             calls += "prune"
+        }
+
+        override suspend fun clearImportTemp() {
+            calls += "import-temp"
         }
     }
 

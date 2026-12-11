@@ -17,6 +17,7 @@ inline constexpr int kCoarseRows = 112;
 inline constexpr int kArcSamplesPerSegment = 32;
 inline constexpr int kMinEdgePoints = 4;
 inline constexpr int kMinSidePoints = 2;
+inline constexpr int kMaxEdgePoints = 64;
 inline constexpr double kMinSpacing = 1e-6;
 inline constexpr double kSideEndpointTolerance = 1e-3;
 inline constexpr int kMaxOutputSide = 20000;

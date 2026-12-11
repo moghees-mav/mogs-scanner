@@ -68,6 +68,8 @@ android {
 dependencies {
     api(project(":core:model"))
 
+    testImplementation(libs.junit)
+
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

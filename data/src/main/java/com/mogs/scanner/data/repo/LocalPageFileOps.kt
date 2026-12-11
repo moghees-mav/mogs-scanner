@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 class LocalPageFileOps(
     private val pagesRoot: File,
     private val derivedRoot: File,
+    private val importTempRoot: File = File(derivedRoot.parentFile ?: derivedRoot, "import-tmp"),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PageFileOps {
 
@@ -48,6 +49,14 @@ class LocalPageFileOps(
     override suspend fun deleteDerivedDirectory(pageId: String) {
         if (!isSafeSegment(pageId)) return
         withContext(ioDispatcher) { File(derivedRoot, pageId).deleteRecursively() }
+    }
+
+    override suspend fun clearImportTemp() {
+        withContext(ioDispatcher) {
+            if (importTempRoot.isDirectory) {
+                importTempRoot.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        }
     }
 
     override suspend fun pruneEmptyPageDirectories() {

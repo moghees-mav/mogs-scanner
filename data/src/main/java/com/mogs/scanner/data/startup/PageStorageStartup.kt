@@ -2,6 +2,7 @@ package com.mogs.scanner.data.startup
 
 import com.mogs.scanner.core.model.PageRepository
 import com.mogs.scanner.data.di.ApplicationScope
+import com.mogs.scanner.data.repo.PageFileOps
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 @Singleton
 class PageStorageStartup @Inject constructor(
     private val repository: PageRepository,
+    private val fileOps: PageFileOps,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
 
@@ -32,6 +34,8 @@ class PageStorageStartup @Inject constructor(
             try {
                 repository.ensureDefaultProject()
                 repository.sweepOrphans()
+                // Import temp files are not user data; a killed import must not leave them.
+                fileOps.clearImportTemp()
             } finally {
                 ready.complete(Unit)
             }

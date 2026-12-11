@@ -21,18 +21,16 @@ import com.mogs.scanner.feature.camera.CameraViewModel
 import com.mogs.scanner.feature.camera.ui.CameraScreen
 import com.mogs.scanner.feature.pages.PagesScreen
 import com.mogs.scanner.feature.pages.PagesViewModel
+import com.mogs.scanner.feature.pages.imports.PageImporter
 import com.mogs.scanner.ui.theme.MogsTheme
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.launch
 
-/**
- * Single-activity shell. The launch destination is the camera; a "Pages" action switches to the
- * T-06 grid. The switch is a two-state `rememberSaveable` value, not a navigation graph: this
- * slice adds one reachable screen, and the template's Navigation dependency was never added.
- */
+/** Single-activity shell: camera <-> pages, with the T-07a import action in the pages screen. */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
@@ -53,7 +51,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private val pagesViewModel: PagesViewModel by viewModels {
-        PagesViewModel.factory(repository)
+        PagesViewModel.factory(
+            repository = repository,
+            importer = PageImporter(
+                context = application,
+                repository = repository,
+                pagesRoot = File(application.filesDir, "pages"),
+                importTempRoot = File(application.cacheDir, "import-tmp"),
+            ),
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +74,7 @@ class MainActivity : ComponentActivity() {
                         AppScreen.PAGES.name -> PagesScreen(
                             viewModel = pagesViewModel,
                             onBack = { screen = AppScreen.CAMERA.name },
+                            onOpenPage = { /* editor slice */ },
                         )
 
                         else -> CameraScreen(
@@ -82,9 +89,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // T-06 autosave contract: a debounced edit that the timer already accepted must be written
-        // before the app can be backgrounded and killed. With no editor yet the pending set is
-        // empty, so this is a cheap no-op; T-07's edits land in the same singleton.
         lifecycleScope.launch { pageAutosave.flush() }
     }
 

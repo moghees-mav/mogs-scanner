@@ -17,6 +17,11 @@ inline void throwJava(JNIEnv* env, const char* class_name, const std::string& me
   if (env == nullptr) {
     return;
   }
+  // Never clobber a pending Java exception: CheckJNI aborts the process if a second exception is
+  // thrown while one is already pending, and the original exception is the useful one.
+  if (env->ExceptionCheck()) {
+    return;
+  }
   jclass clazz = env->FindClass(class_name);
   if (clazz != nullptr) {
     env->ThrowNew(clazz, message.c_str());
