@@ -130,13 +130,37 @@ class ContourJsonTest {
     }
 
     @Test
+    fun acceptsEditorPointsSlightlyOutsideTheImage() {
+        val outside = ContourJson.default().copy(
+            top = ContourJson.default().top.map { ContourPointDto(-0.10f, it.y) },
+        )
+        assertTrue(ContourJson.isValid(outside))
+        assertFalse(ContourJson.decode(ContourJson.encode(outside)).needsReview)
+    }
+
+    @Test
+    fun acceptsAtMostSixtyFourPointsPerEdge() {
+        val xs = (0 until 64).map { 0.05f + 0.9f * it / 63f }
+        val edge = xs.map { ContourPointDto(it, 0.1f) }
+        val atLimit = ContourDto(top = edge, bottom = ContourJson.default().bottom)
+        assertTrue(ContourJson.isValid(atLimit))
+
+        val overLimit = ContourDto(
+            top = edge + ContourPointDto(0.99f, 0.1f),
+            bottom = ContourJson.default().bottom,
+        )
+        assertFalse(ContourJson.isValid(overLimit))
+        assertTrue(runCatching { ContourJson.encode(overLimit) }.isFailure)
+    }
+
+    @Test
     fun encodeRejectsInvalidContours() {
         val tooFewPoints = ContourDto(
             top = listOf(ContourPointDto(0f, 0f)),
             bottom = ContourJson.default().bottom,
         )
         val outsideRange = ContourJson.default().copy(top = ContourJson.default().top.map {
-            ContourPointDto(-0.1f, it.y)
+            ContourPointDto(-0.11f, it.y)
         })
         val nonFinite = ContourJson.default().copy(top = ContourJson.default().top.map {
             ContourPointDto(Float.NaN, it.y)

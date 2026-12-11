@@ -24,4 +24,18 @@ object NativeImaging {
 
     /** Version string reported by the linked OpenCV library itself (not the header macro). */
     external fun nativeOpenCvVersion(): String
+
+    /**
+     * T-07a import: writes an upright, EXIF-free JPEG of at most [maxPixels] pixels.
+     *
+     * [reduced] is 1, 2, 4 or 8 and selects OpenCV's reduced JPEG decode (chosen by the caller
+     * from the header-declared size). `cv::imread` applies EXIF orientation; the output has no
+     * orientation tag.
+     */
+    external fun nativeNormalizeFile(
+        sourcePath: String,
+        destinationPath: String,
+        maxPixels: Long,
+        reduced: Int,
+    )
 }

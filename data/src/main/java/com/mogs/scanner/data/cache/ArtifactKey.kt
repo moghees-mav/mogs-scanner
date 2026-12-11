@@ -2,10 +2,11 @@ package com.mogs.scanner.data.cache
 
 import com.mogs.scanner.core.model.PageId
 
-/** The kinds of derived artifact the app will cache; no producer exists yet (T-06). */
+/** The kinds of derived artifact the app caches. `proxy` is the T-07a editor source. */
 enum class ArtifactKind(val key: String) {
     THUMBNAIL("thumbnail"),
     PREVIEW("preview"),
+    PROXY("proxy"),
 }
 
 /** Cache identity: `(pageId, revision, filterHash, kind)` (spec 2.5, ADR 008 section 7). */

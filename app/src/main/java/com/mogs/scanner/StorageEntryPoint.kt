@@ -2,6 +2,7 @@ package com.mogs.scanner
 
 import com.mogs.scanner.core.model.PageAutosave
 import com.mogs.scanner.core.model.PageRepository
+import com.mogs.scanner.data.cache.DerivedArtifactCache
 import com.mogs.scanner.data.startup.PageStorageStartup
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -21,4 +22,6 @@ interface StorageEntryPoint {
     fun pageAutosave(): PageAutosave
 
     fun pageStorageStartup(): PageStorageStartup
+
+    fun derivedArtifactCache(): DerivedArtifactCache
 }

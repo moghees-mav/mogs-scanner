@@ -25,6 +25,7 @@ android {
 
 dependencies {
     api(project(":core:model"))
+    implementation(project(":core:imaging"))
 
     // The pages grid deliberately reuses :feature:camera's downsampled, EXIF-correct thumbnail
     // decode instead of duplicating it (ADR 008 section 10).
@@ -37,6 +38,13 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     api(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.espresso.core)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

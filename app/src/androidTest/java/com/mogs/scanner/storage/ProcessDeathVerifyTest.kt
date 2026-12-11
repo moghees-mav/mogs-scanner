@@ -48,16 +48,31 @@ class ProcessDeathVerifyTest {
         assertEquals(ProcessDeathSeedTest.PAGE_COUNT, pages.size)
         assertEquals(requireNotNull(expectedIds).split(","), pages.map { it.id.value })
 
+        val editedIndex = preferences.getInt(
+            ProcessDeathSeedTest.KEY_EDITED_INDEX,
+            ProcessDeathSeedTest.EDITED_INDEX,
+        )
         pages.forEachIndexed { index, page ->
             assertEquals(if (index == 0) 90 else 0, page.rotation)
-            assertEquals(1L, page.revision)
             assertFalse("a restored contour must not be flagged for review", page.contourNeedsReview)
             assertFalse(page.originalMissing)
-            assertEquals(5, page.contour.top.size)
-            assertEquals(5, page.contour.bottom.size)
-            assertEquals(0.08f, page.contour.top.first().x, TOLERANCE)
-            assertEquals(0.08f, page.contour.top.first().y, TOLERANCE)
-            assertEquals(0.92f, page.contour.bottom.first().y, TOLERANCE)
+            if (index == editedIndex) {
+                // T-07a: the edited contour and its revision survive the kill.
+                assertEquals(2L, page.revision)
+                assertEquals(6, page.contour.top.size)
+                assertEquals(6, page.contour.bottom.size)
+                assertEquals(0.12f, page.contour.top.first().x, TOLERANCE)
+                assertEquals(0.13f, page.contour.top.first().y, TOLERANCE)
+                assertEquals(0.88f, page.contour.bottom.last().x, TOLERANCE)
+                assertEquals(0.87f, page.contour.bottom.last().y, TOLERANCE)
+            } else {
+                assertEquals(1L, page.revision)
+                assertEquals(5, page.contour.top.size)
+                assertEquals(5, page.contour.bottom.size)
+                assertEquals(0.08f, page.contour.top.first().x, TOLERANCE)
+                assertEquals(0.08f, page.contour.top.first().y, TOLERANCE)
+                assertEquals(0.92f, page.contour.bottom.first().y, TOLERANCE)
+            }
             assertTrue("the page's original JPEG must still exist", File(page.originalPath).isFile)
         }
 

@@ -26,4 +26,10 @@ interface PageFileOps {
 
     /** Removes page directories left empty after the sweep. */
     suspend fun pruneEmptyPageDirectories()
+
+    /**
+     * Removes every file under `cacheDir/import-tmp/` (T-07a). Import temp files are never user
+     * data; a crash or cancel can leave one behind, and the next startup sweep collects it.
+     */
+    suspend fun clearImportTemp()
 }

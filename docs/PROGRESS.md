@@ -1667,3 +1667,156 @@ Thumbnail slot `[32,2158][179,2305]` (56 dp); the expanded overlay starts at y=2
 
 `docs/HUMAN_QUEUE.md` -> "T-06b": three upright photos in a row with the shutter always visible, the
 top row below the status bar, the pages screen, one landscape capture, and the debug overlay toggle.
+
+## T-07a Photo import + contour editor  (branch: `slice/T-07a-import-editor`, commits: `12e7b66` import, `aecbcc6` editor, `c28b154` import message fix)
+
+Status: **DONE-PENDING-HUMAN** — every automatable AC is green locally (115 JVM tests, 67
+instrumented tests plus the two host-orchestrated process-death phases, detekt 0, lint 0 errors,
+OpenCV check and 16 KB alignment). The phone import/editor checklist and the CI run remain human
+items; nothing was pushed. Loupe, edge-snap and the live flattened preview are explicitly T-07b.
+
+### What was built
+
+1. **Photo import (permanent)** — `:feature:pages` has a visible Import action using
+   `PickMultipleVisualMedia`; no storage permission is added. Each stream is copied sequentially to
+   `cacheDir/import-tmp/`, the type is sniffed from bytes (JPEG SOF/EXIF, PNG IHDR, HEIC/WebP
+   brands, otherwise unreadable), and a pure `ImportPlanner` decides:
+   - JPEG <= 12 MP: moved untouched, EXIF preserved, page rotation from `ExifOrientation`;
+   - JPEG > 12 MP or PNG: new native normaliser writes upright, quality-95, <= 12 MP, orientation-1
+     JPEG and the page rotation is 0;
+   - HEIC/WebP: "not supported: HEIC/WebP in this version"; anything else: its readable reason.
+   Progress ("Importing n of m"), cancel-after-current, and a final summary are in the ViewModel.
+   Successful files go through the existing `PageRepository.addPage`; a duplicate-page retry is
+   detected with `getPage` and treated as success (T-06 issue 7). `PageFileOps.clearImportTemp()`
+   runs from `PageStorageStartup`.
+2. **Native normaliser** — `mogs::normalize::normalizeFile` in `:core:imaging`, JNI in
+   `mogs_jni.cpp`, RAII `cv::Mat` only. `cv::imread` applies EXIF; the Kotlin side selects the
+   reduced-colour flag from the header size (2/4/8) and the native code resizes only if still above
+   the cap. No Java `Bitmap` is used for an imported full-resolution image.
+3. **Editor** — new `:feature:editor` screen with the requested top bar (back, undo, redo, reset,
+   copy previous, pair-lock, previous/next, zoom-to-fit) plus explicit -/+ zoom controls. The
+   ~2048 px proxy is produced by the existing EXIF-correct downsampling path and cached as
+   `ArtifactKind.PROXY` keyed by page/revision (`filterHash = "original"`); cache miss/eviction and
+   OS-deleted files regenerate. Curves are a real Kotlin port of ADR 005's centripetal Catmull-Rom +
+   dense arc-length inverse; left/right sides are straight. Handles are 48 dp targets with
+   content descriptions ("Top edge point 2 of 5"), custom +/-1 px nudge actions, drag/insert/
+   long-press delete, pinch zoom and two-finger pan through `EditorTransform`.
+4. **Pure rules** — `ContourEditor` enforces projection-ordered points with 1%-of-edge spacing by
+   backing a proposed move along its path until valid, pair-locks matching top/bottom points
+   horizontally, keeps a 50-step history with one step per completed gesture, and clamps to
+   [-10%, +110%]. Reset/copy/insert/delete are single steps. Completed gestures autosave through
+   `PageAutosave`; native `DewarpEngine` validation is debounced 250 ms off the main thread and maps
+   to OK / "shape is very tight" (cell ratio < 0.1) / "outline folds over; move a point".
+5. **Review follow-ups 1-3** — `throwJava` now returns when a Java exception is pending (debug-only
+   probe proves the original exception survives); `computeOutputSize` validates measured extents as
+   finite doubles before any int cast, in C++ and Python; both reject >64 points per edge. Items 4-7
+   stay in `docs/HUMAN_QUEUE.md` / `docs/BACKLOG.md`.
+6. **Storage range** — contour JSON now permits editor points in [-0.10, 1.10] and at most 64 points
+   per edge (ADR 009 section 4.3); the default stays 5 points at 8% insets.
+
+### AC results
+
+- Picker/import/permission: **PASS** — `PagesImportPickerTest` drives a fake `ActivityResultRegistry`
+  with generated JPEG + PNG + garbage through the real launcher/importer; 2 pages added, 1 rejection
+  shown as "notes.txt: unreadable"; no permission is declared. **NEEDS HUMAN** for real gallery
+  photos.
+- Header type sniffing / decisions / summary: **PASS** — 7 JVM tests (`ImportLogicTest`).
+- Native normalisation upright for EXIF 6/3/8: **PASS** — 5/5 `NormalizeEngineTest`; dimensions and
+  the red marker cell match the EXIF prediction, and output has no EXIF APP1.
+- 108 MP no-OOM: **PASS** — synthetic 12,000x9,000 low-entropy JPEG generated on device and
+  normalised to **3000x2250 = 6,750,000 px** in **0.798 s** (test-suite time 1.127 s); no OOM.
+- Sequential import/cancel/pages-before-interruption: **PASS** by code + picker test; the importer
+  copies one file at a time, never rolls back added pages, and `finally` removes the temp. The
+  cancel path is unit-shaped but has no dedicated UI test.
+- Startup import-temp sweep: **PASS** — `PageRepositoryTest.startupCleanupRemovesImportTemporaryFiles`.
+- Editor proxy/cache: **PASS** functionally (compiled + exercised by every editor UI test through the
+  real `DerivedArtifactCache`/`PageProxy`); no dedicated eviction/OS-deleted-file UI test was added.
+  Underlying cache miss/eviction/revision tests are the T-06 suite.
+- Kotlin/native curve parity: **PASS** — 5 committed fixtures, 129 samples/edge, worst
+  **1.684e-5 px** against the 0.25 px limit.
+- Editor interactions: **PASS** — 4/4 Compose tests: drag changes contour, undo/redo restores,
+  long-press deletes but stops at 4, zoom keeps the 48 dp handle node the same size, and a folded
+  outline shows "outline folds over; move a point".
+- Pure editing rules: **PASS** — 19 JVM tests across `EditorTransform` (round trips, zoom limits,
+  pan clamping), `ContourEditor` (ordering/spacing, pair-lock, insert/delete/min-4/max-64, clamp,
+  50-step history, reset/copy, nudge) and `BoundaryCurve` (endpoints, <1% spacing CV, clamp, count).
+- Autosave/reopen/process death: **PASS** — completed gestures submit `PageEdit.Contour`; the host
+  script re-ran with a 6-point edited contour, force-stopped, relaunched, and verified revision 2
+  and all six points on the edited page while the other two pages stayed at revision 1/default.
+- Accessibility: **PASS by implementation + semantics assertions in Compose tests** (handles are
+  nodes with the exact descriptions; nudge actions are attached). No TalkBack device run.
+- Follow-up 1: **PASS** — debug-only guard probe leaves `java.lang.IllegalStateException` pending.
+- Follow-up 2: **PASS** — instrumented huge-extent contour throws `IllegalArgumentException`;
+  Python tests cover NaN/Inf/above-limit before `round`.
+- Follow-up 3: **PASS** — 64 accepted / 65 rejected in Python, C++ and JSON; editor max is 64.
+- No storage permission / no new dependency: **PASS** — no manifest permission; no version catalog
+  change. `:feature:editor` adds module edges to `:data`/`:feature:camera` (existing artifacts).
+- Detekt/suppressions/config: **PASS** — 0 findings, no `@Suppress`, no baseline, no config change.
+- Lint: **PASS** — 0 errors, 12 warnings; all 12 are `NewerVersionAvailable`/`GradleDependency`
+  version advisories (the 8 previously recorded plus Hilt 2.61 for its three artifacts and detekt
+  2.0.0-alpha.8). No non-version warning. Fixing them requires the reviewed version-alignment change
+  in `docs/BACKLOG.md`.
+
+### Gates
+
+```
+./gradlew build test detekt lint --no-daemon --stacktrace: BUILD SUCCESSFUL in 2m 36s final
+    (first full run 3m 30s; both on the same tree except the final import-message wording)
+detekt: 0 issues (all modules)
+lint: app 0 errors / 12 version advisories; feature:editor and all other modules no errors
+unit tests: 115/115 (core:model 6, core:imaging 3, data 24, feature:camera 55,
+             feature:pages 7, feature:editor 19, app 1), 0 failures
+instrumented: core:imaging 25/25, data 22/22, feature:camera 13/13, feature:pages 1/1,
+              feature:editor 5/5, app example 1/1 (emulator-5554, API 36, x86_64)
+process death: seed + verify PASS ("three pages and their contours survived a real process kill",
+              edited page revision 2, six points restored)
+python tools/build_opencv.py --check --abi arm64-v8a,x86_64: OK (14 artifacts)
+python tools/check_16kb_alignment.py --require-any app/build/intermediates/merged_native_libs:
+              32/32 libraries pass (ELF64 0x4000, ELF32 >=0x1000)
+emulator shut down after the run: yes
+```
+
+### Changed
+
+- `core/imaging` — `normalize.{h,cpp}`, JNI normaliser + debug guard/synthetic-JPEG probes,
+  `NormalizeEngine.kt`, max-edge/output-double validation, `throwJava` guard, tests.
+- `feature/pages` — import sniffing/planning/importer, ViewModel progress/cancel/summary, Photo
+  Picker UI; JVM and fake-registry instrumented tests.
+- `feature/editor` (new implementation) — pure transform/contour/curve model, proxy cache, ViewModel,
+  canvas/drawing/screen, 19 JVM + 5 instrumented tests including curve parity.
+- `data` — import-temp sweep seam, `ArtifactKind.PROXY`, contour range/max-point validation.
+- `app` — editor navigation/wiring, `StorageEntryPoint.derivedArtifactCache`, process-death edit.
+- `tools/dewarp_ref` — double extent guard and 64-point maximum with tests.
+- `docs/adr/009-import-and-editor.md`, `docs/BACKLOG.md`, `docs/briefs/T-07a.md`, this entry,
+  `docs/HUMAN_QUEUE.md`, spec T-07 line.
+
+Stubs added: none. Test-only native helpers are compiled under the existing debug-only
+`MOGS_DIAGNOSTIC_JNI`; nothing test-only ships in release.
+
+Decisions/ADRs: **ADR 009** (import pipeline, native normaliser, proxy/cache, Kotlin curve parity,
+editor rules, validation/autosave, follow-ups). It also amends ADR 008's stored-contour range to
+[-0.10, 1.10] and 64 points/edge. No dependency, permission, schema or config change.
+
+### Open issues / questions
+
+1. **CI is unverified until the human pushes**; this session ran no network git.
+2. **Phone verification is the remaining device AC**: real gallery photos from
+   `Pictures/MOGS-test`, an unsupported file, and the full editor/process-death checklist in
+   `docs/HUMAN_QUEUE.md`. MIUI blocks `adb input`, so these are human steps.
+3. **T-07b is not built**: no loupe, no edge-snap assist, no live flattened preview/frame-time
+   measurement. ADR 009 records the split.
+4. The editor now depends on `:data` for `DerivedArtifactCache` and on `:feature:camera` for the
+   shared downsampling decode. Moving that code to a neutral module remains in `docs/BACKLOG.md`.
+5. The proxy producer itself has no dedicated cache-eviction/OOM UI test; the cache's T-06
+   miss/eviction/revision tests and the editor's use of it are green.
+6. Lint has 12 version advisories (all recorded above); no non-version warning and no error.
+7. The process-death edit is performed at the repository boundary, not by driving the editor UI;
+   the editor's own save path is covered by `PageAutosave`/UI tests.
+8. A synthetic 108 MP generator helper exists only in the debug JNI and bounded to 120 MP.
+
+### Human checklist
+
+`docs/HUMAN_QUEUE.md` → "T-07a": import 5 photos from `Pictures/MOGS-test`; confirm they are upright
+in Pages and that an unsupported file gives a clear message; open a page, drag corners to the page
+corners, add/delete a point, undo/redo, reset, pinch zoom, next page, close the app completely and
+reopen to confirm the contours are restored.

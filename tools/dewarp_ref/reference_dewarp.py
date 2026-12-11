@@ -30,6 +30,7 @@ COARSE_ROWS = 112
 ARC_SAMPLES_PER_SEGMENT = 32
 MIN_EDGE_POINTS = 4
 MIN_SIDE_POINTS = 2
+MAX_EDGE_POINTS = 64
 MIN_SPACING = 1e-6
 SIDE_ENDPOINT_TOLERANCE = 1e-3
 MAX_OUTPUT_SIDE = 20000
@@ -75,6 +76,10 @@ def _as_points(points: Sequence[Sequence[float]], name: str, minimum: int) -> np
         raise DewarpError(f"{name}: expected an (N, 2) array, got shape {arr.shape}")
     if arr.shape[0] < minimum:
         raise DewarpError(f"{name}: needs at least {minimum} points, got {arr.shape[0]}")
+    if arr.shape[0] > MAX_EDGE_POINTS:
+        raise DewarpError(
+            f"{name}: has {arr.shape[0]} points, maximum is {MAX_EDGE_POINTS}"
+        )
     if not np.all(np.isfinite(arr)):
         raise DewarpError(f"{name}: contains a non-finite coordinate")
     return arr
@@ -300,8 +305,13 @@ def compute_output_size(
 
     measured_width = max(top_length, bottom_length)
     measured_height = 0.5 * (left_length + right_length)
+    if not np.isfinite(measured_width) or not np.isfinite(measured_height):
+        raise DewarpError("measured page has a non-finite extent")
     if measured_width <= 0.0 or measured_height <= 0.0:
         raise DewarpError("measured page has zero extent")
+    # Guard before int(round(...)): an out-of-range float must be rejected, not converted.
+    if measured_width > MAX_OUTPUT_SIDE - 1 or measured_height > MAX_OUTPUT_SIDE - 1:
+        raise DewarpError("measured page extent exceeds the output-side limit")
 
     if name in (ASPECT_AUTO, ASPECT_ORIGINAL):
         width = int(round(measured_width)) + 1

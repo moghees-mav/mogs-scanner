@@ -92,6 +92,7 @@ add_library(mogs_imaging SHARED
     dewarp_jni.cpp
     mat_holder.cpp
     mogs/dewarp.cpp
+    mogs/normalize.cpp
 )
 
 set(MOGS_OPENCV_MODULES core imgproc imgcodecs)

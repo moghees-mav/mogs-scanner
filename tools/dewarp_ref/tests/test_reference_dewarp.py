@@ -228,6 +228,32 @@ class ValidationTest(unittest.TestCase):
         with self.assertRaises(DewarpError):
             Contour(top, bottom)
 
+    def test_accepts_the_maximum_edge_point_count(self) -> None:
+        x = np.linspace(0.1, 0.9, 64)
+        top = np.stack([x, np.full_like(x, 0.2)], axis=1)
+        bottom = np.stack([x, np.full_like(x, 0.8)], axis=1)
+        contour = Contour(top, bottom)
+        self.assertEqual(contour.top.shape[0], 64)
+
+    def test_rejects_more_than_the_maximum_edge_point_count(self) -> None:
+        x = np.linspace(0.1, 0.9, 65)
+        top = np.stack([x, np.full_like(x, 0.2)], axis=1)
+        bottom = np.stack([np.linspace(0.1, 0.9, 4), np.full(4, 0.8)], axis=1)
+        with self.assertRaises(DewarpError):
+            Contour(top, bottom)
+
+    def test_rejects_more_than_the_maximum_side_point_count(self) -> None:
+        left = np.stack(
+            [np.full(65, 0.1), np.linspace(0.2, 0.8, 65)],
+            axis=1,
+        )
+        with self.assertRaises(DewarpError):
+            Contour(
+                [[0.1, 0.2], [0.4, 0.2], [0.6, 0.2], [0.9, 0.2]],
+                [[0.1, 0.8], [0.4, 0.8], [0.6, 0.8], [0.9, 0.8]],
+                left=left,
+            )
+
     def test_rejects_self_looping_edge(self) -> None:
         # The edge walks forward, doubles back, then continues: projection on the chord reverses.
         top = np.array(
@@ -313,6 +339,15 @@ class OutputSizeTest(unittest.TestCase):
     def test_rejects_absurd_output(self) -> None:
         with self.assertRaises(DewarpError):
             compute_output_size(1e9, 1e9, 1e9, 1e9, ASPECT_AUTO)
+
+    def test_rejects_non_finite_measurements_before_rounding(self) -> None:
+        for bad in (float("nan"), float("inf"), -float("inf")):
+            with self.subTest(value=bad), self.assertRaises(DewarpError):
+                compute_output_size(bad, 100.0, 140.0, 140.0, ASPECT_AUTO)
+
+    def test_rejects_extent_above_the_output_side_limit(self) -> None:
+        with self.assertRaises(DewarpError):
+            compute_output_size(20001.0, 100.0, 140.0, 140.0, ASPECT_AUTO)
 
 
 class InvertTest(unittest.TestCase):

@@ -57,11 +57,20 @@ void validateChordMonotonic(const std::vector<Point2d>& points, const std::strin
   }
 }
 
-void validateEdge(const std::vector<Point2d>& points, const std::string& name, int min_points) {
+void validateEdgePointCount(const std::vector<Point2d>& points, const std::string& name,
+                            int min_points) {
   if (static_cast<int>(points.size()) < min_points) {
     throw DewarpError(name + ": needs at least " + std::to_string(min_points) + " points, got " +
                       std::to_string(points.size()));
   }
+  if (static_cast<int>(points.size()) > kMaxEdgePoints) {
+    throw DewarpError(name + ": has " + std::to_string(points.size()) + " points, maximum is " +
+                      std::to_string(kMaxEdgePoints));
+  }
+}
+
+void validateEdge(const std::vector<Point2d>& points, const std::string& name, int min_points) {
+  validateEdgePointCount(points, name, min_points);
   requireFinite(points, name);
   validateChordMonotonic(points, name);
 }
@@ -104,8 +113,16 @@ OutputSize computeOutputSize(double top_length, double bottom_length, double lef
   }
   const double measured_width = std::max(top_length, bottom_length);
   const double measured_height = 0.5 * (left_length + right_length);
-  if (!(measured_width > 0.0) || !(measured_height > 0.0)) {
-    throw DewarpError("measured page has zero extent");
+  if (!(measured_width > 0.0) || !(measured_height > 0.0) ||
+      !std::isfinite(measured_width) || !std::isfinite(measured_height)) {
+    throw DewarpError("measured page has zero or non-finite extent");
+  }
+  // Validate the doubles before pythonRound/static_cast<int>: converting an out-of-range double is
+  // undefined behaviour. The output is round(value)+1, so the largest legal measurement is one less
+  // than the side limit.
+  const double max_measured = static_cast<double>(kMaxOutputSide - 1);
+  if (measured_width > max_measured || measured_height > max_measured) {
+    throw DewarpError("measured page extent exceeds the output-side limit");
   }
 
   if (aspect == Aspect::kAuto || aspect == Aspect::kOriginal) {
@@ -313,17 +330,13 @@ Map::Map(const Contour& normalized, ImageSize image_size, Aspect aspect, int tar
   validateEdge(contour_.bottom, "bottom", kMinEdgePoints);
 
   if (!contour_.left.empty()) {
-    if (static_cast<int>(contour_.left.size()) < kMinSidePoints) {
-      throw DewarpError("left: needs at least 2 points");
-    }
+    validateEdgePointCount(contour_.left, "left", kMinSidePoints);
     requireFinite(contour_.left, "left");
     snapSideEndpoints(contour_.left, contour_.top.front(), contour_.bottom.front(), "left");
     validateChordMonotonic(contour_.left, "left");
   }
   if (!contour_.right.empty()) {
-    if (static_cast<int>(contour_.right.size()) < kMinSidePoints) {
-      throw DewarpError("right: needs at least 2 points");
-    }
+    validateEdgePointCount(contour_.right, "right", kMinSidePoints);
     requireFinite(contour_.right, "right");
     snapSideEndpoints(contour_.right, contour_.top.back(), contour_.bottom.back(), "right");
     validateChordMonotonic(contour_.right, "right");

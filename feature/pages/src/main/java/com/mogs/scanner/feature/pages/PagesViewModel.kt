@@ -1,6 +1,7 @@
 package com.mogs.scanner.feature.pages
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -11,10 +12,14 @@ import com.mogs.scanner.core.model.PageId
 import com.mogs.scanner.core.model.PageRepository
 import com.mogs.scanner.core.model.ProjectId
 import com.mogs.scanner.feature.camera.capture.PageThumbnails
+import com.mogs.scanner.feature.pages.imports.ImportProgress
+import com.mogs.scanner.feature.pages.imports.ImportSummary
+import com.mogs.scanner.feature.pages.imports.PageImporter
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,17 +47,35 @@ data class PagesUiState(
     val pageCount: Int get() = pages.size
 }
 
+/** Import progress shown above the grid; [Finished] stays until dismissed. */
+sealed interface ImportUiState {
+    data object Idle : ImportUiState
+
+    data class Running(val progress: ImportProgress) : ImportUiState
+
+    data class Finished(val summary: ImportSummary) : ImportUiState
+}
+
 /**
  * State holder for the minimal pages screen (T-06): observes the default project's pages, decodes
  * one downsampled thumbnail per page off the main thread, and deletes with an explicit
  * confirmation step. Business logic stays here; the composable is stateless.
  */
-class PagesViewModel(private val repository: PageRepository) : ViewModel() {
+class PagesViewModel(
+    private val repository: PageRepository,
+    private val importer: PageImporter,
+) : ViewModel() {
 
     private val projectId = MutableStateFlow<ProjectId?>(null)
     private val thumbnails = HashMap<PageId, Bitmap?>()
     private val _pendingDelete = MutableStateFlow<PageId?>(null)
     private val _errorMessage = MutableStateFlow<String?>(null)
+    private val _importState = MutableStateFlow<ImportUiState>(ImportUiState.Idle)
+    private var importJob: Job? = null
+    private var importCancelRequested = false
+
+    /** Photo Picker progress/summary; the screen keeps this above the grid. */
+    val importState: StateFlow<ImportUiState> = _importState.asStateFlow()
 
     /** The page whose long-press is waiting for confirmation, if any. */
     val pendingDelete: StateFlow<PageId?> = _pendingDelete.asStateFlow()
@@ -90,6 +113,45 @@ class PagesViewModel(private val repository: PageRepository) : ViewModel() {
         _pendingDelete.value = null
         viewModelScope.launch {
             runCatching { repository.deletePage(pageId) }.onFailure(::report)
+        }
+    }
+
+    /**
+     * Starts a sequential import. A second call while one is running is ignored; a cancel finishes
+     * the current file and then stops, leaving already-created pages valid.
+     */
+    fun importPhotos(uris: List<Uri>) {
+        if (uris.isEmpty() || importJob?.isActive == true) return
+        importCancelRequested = false
+        _errorMessage.value = null
+        _importState.value = ImportUiState.Running(ImportProgress(0, uris.size, ""))
+        importJob = viewModelScope.launch {
+            val summary = runCatching {
+                importer.import(
+                    uris = uris,
+                    onProgress = { progress ->
+                        _importState.value = ImportUiState.Running(progress)
+                    },
+                    shouldCancel = { importCancelRequested },
+                )
+            }.onFailure(::report).getOrNull()
+            if (summary != null) {
+                _importState.value = ImportUiState.Finished(summary)
+            } else {
+                _importState.value = ImportUiState.Idle
+            }
+        }
+    }
+
+    /** Asks the running import to stop after the current file. */
+    fun cancelImport() {
+        importCancelRequested = true
+    }
+
+    /** Hides the final summary after the user has read it. */
+    fun dismissImportSummary() {
+        if (_importState.value is ImportUiState.Finished) {
+            _importState.value = ImportUiState.Idle
         }
     }
 
@@ -131,8 +193,9 @@ class PagesViewModel(private val repository: PageRepository) : ViewModel() {
 
         private const val STOP_TIMEOUT_MILLIS = 5_000L
 
-        fun factory(repository: PageRepository): ViewModelProvider.Factory = viewModelFactory {
-            initializer { PagesViewModel(repository) }
-        }
+        fun factory(repository: PageRepository, importer: PageImporter): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { PagesViewModel(repository, importer) }
+            }
     }
 }

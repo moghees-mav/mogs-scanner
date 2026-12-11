@@ -6,7 +6,7 @@ contours". There is no editor yet, so the same property is proven at the storage
 real process kill rather than an in-process reopen:
 
 1. build and install the app and its androidTest APK;
-2. run ``ProcessDeathSeedTest`` (three pages, real repository, real files);
+2. run ``ProcessDeathSeedTest`` (three pages plus one edited contour, real repository, real files);
 3. ``adb shell am force-stop com.mogs.scanner`` and assert the process is gone;
 4. relaunch ``MainActivity`` and assert it is resumed (a fresh process);
 5. force-stop again, then run ``ProcessDeathVerifyTest`` in a new process and assert the pages,
@@ -209,7 +209,11 @@ def main() -> int:
         print("\n[4/4] verifying the restored pages in a new process", flush=True)
         instrument(VERIFY_CLASS, adb_path=args.adb, serial=args.serial, cwd=root, env=env)
 
-        print("\nPASS: three pages and their contours survived a real process kill", flush=True)
+        print(
+            "\nPASS: three pages and their contours (including the edited contour) survived a real "
+            "process kill",
+            flush=True,
+        )
         return 0
     except CheckFailure as failure:
         print(f"\nFAIL: {failure}", file=sys.stderr, flush=True)

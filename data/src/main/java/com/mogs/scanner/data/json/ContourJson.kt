@@ -36,10 +36,13 @@ object ContourJson {
 
     private const val MAX_JSON_CHARS = 256 * 1024
     private const val MIN_EDGE_POINTS = 4
+    private const val MAX_EDGE_POINTS = 64
     private const val MIN_SIDE_POINTS = 2
     private const val POINTS_PER_EDGE = 5
-    private const val NORMALIZED_MIN = 0f
-    private const val NORMALIZED_MAX = 1f
+    // T-07a: editor points may be dragged slightly outside the image, -10%..+110% (ADR 009).
+    private const val NORMALIZED_MIN = -0.10f
+    private const val NORMALIZED_MAX = 1.10f
+    private const val IMAGE_MAX = 1f
     private const val NORMALIZED_EPSILON = 1e-6f
 
     /** Spec 3.2's inset fallback: 8% margins. */
@@ -85,7 +88,7 @@ object ContourJson {
     /** The default contour: 8% insets, 5 points per top/bottom edge, no side points. */
     fun default(): ContourDto = ContourDto(
         top = edge(DEFAULT_INSET),
-        bottom = edge(NORMALIZED_MAX - DEFAULT_INSET),
+        bottom = edge(IMAGE_MAX - DEFAULT_INSET),
     )
 
     private fun parse(jsonText: String?): ContourDto? {
@@ -96,10 +99,10 @@ object ContourJson {
     }
 
     private fun isValidEdge(points: List<ContourPointDto>): Boolean =
-        points.size >= MIN_EDGE_POINTS && points.all(::isValidPoint)
+        points.size in MIN_EDGE_POINTS..MAX_EDGE_POINTS && points.all(::isValidPoint)
 
     private fun isValidSide(points: List<ContourPointDto>): Boolean =
-        points.size >= MIN_SIDE_POINTS && points.all(::isValidPoint)
+        points.size in MIN_SIDE_POINTS..MAX_EDGE_POINTS && points.all(::isValidPoint)
 
     private fun isValidPoint(point: ContourPointDto): Boolean =
         isNormalized(point.x) && isNormalized(point.y)
@@ -111,7 +114,7 @@ object ContourJson {
 
     private fun edge(y: Float): List<ContourPointDto> {
         val left = DEFAULT_INSET
-        val right = NORMALIZED_MAX - DEFAULT_INSET
+        val right = IMAGE_MAX - DEFAULT_INSET
         val step = (right - left) / (POINTS_PER_EDGE - 1)
         return (0 until POINTS_PER_EDGE).map { index -> ContourPointDto(left + step * index, y) }
     }
