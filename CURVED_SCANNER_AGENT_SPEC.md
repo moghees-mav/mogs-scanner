@@ -377,7 +377,7 @@ On **Apply**, a compiler walks the list, calls PDFium page-import into a new doc
   AC: capture stored in `filesDir`; orientation correct on rotation; `ImageProxy` always closed (verified by test/StrictMode); `CoordinateMapper` unit tests cover `rotationDegrees` 0/90/180/270, crop-rect differences, and aspect mismatches, and a debug overlay logs actual vs requested resolutions.
 - **T-06 Project/page storage.** Room schema from 2.5, derived-artifact cache keyed by `(pageId, revision, filterHash)`, autosave.
   AC: kill the process mid-edit; relaunch restores pages and contours.
-- **T-07 Manual 8-point editor.** Compose overlay, spline rendering, drag, insert/delete points, loupe, zoom/pan, undo/redo, pair-lock.
+- **T-07 Manual 8-point editor.** Compose overlay, spline rendering, drag, insert/delete points, loupe, zoom/pan, undo/redo, pair-lock. Import photos (permanent feature, system photo picker).
   AC: handle touch targets >= 48 dp; contour persisted in normalized coordinates; UI tests for insert/delete/min-4 rule.
 - **T-08 Live dewarp preview.** `drawVertices` + `BitmapShader` path with CPU fallback.
   AC: dragging a handle updates the flattened preview with no visible stutter on a mid-range device (record frame times).
