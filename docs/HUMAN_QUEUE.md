@@ -115,17 +115,21 @@ Format:
 
 ---
 
-# Review follow-ups for the next C++ slice — Status: OPEN
+# Review follow-ups for the next C++ slice — Status: 1-3 CLOSED in T-07a, 4-7 OPEN
 
-Recorded from the ADR 005 / `dewarp.cpp` review (docs only; no code changed in T-04c). These are
-**not** cleared by T-04c and must be picked up by the next slice that touches `:core:imaging`:
+Recorded from the ADR 005 / `dewarp.cpp` review (docs only; no code changed in T-04c). Items 1-3
+were implemented with tests in T-07a (`12e7b66`, `aecbcc6`); items 4-7 must be picked up by the next
+slice that touches `:core:imaging`:
 
-1. **`mogs::jni::throwJava` must return early if `env->ExceptionCheck()` is true**, so a pending
-   Java exception is never clobbered (CheckJNI would abort the process).
-2. **`computeOutputSize` must validate `measured_width`/`measured_height` as doubles against the
-   output-side limit BEFORE `pythonRound`/`static_cast<int>`** — the cast is undefined behaviour for
-   out-of-range values.
-3. **Add a maximum point count per edge (suggest 64)** in validation, in Python and C++, with tests.
+1. ~~**`mogs::jni::throwJava` must return early if `env->ExceptionCheck()` is true**~~ — **CLOSED
+   T-07a**: early return added; debug-only JNI probe + `NormalizeEngineTest` proves the original
+   pending exception survives.
+2. ~~**`computeOutputSize` must validate `measured_width`/`measured_height` as doubles against the
+   output-side limit BEFORE `pythonRound`/`static_cast<int>`**~~ — **CLOSED T-07a**: finite and
+   <= `kMaxOutputSide - 1` checks before any integer conversion in C++, same guard in Python, with
+   tests (including NaN/Inf and >20000).
+3. ~~**Add a maximum point count per edge (suggest 64)**~~ — **CLOSED T-07a**: 64 maximum in Python,
+   C++ and the JSON codec, plus the editor; tests accept 64 and reject 65.
 4. **Move test/diagnostic-only JNI entry points** (`nativeMeshInterpolationError`, and review
    `nativeSampleMap`/`nativeSampleBoundary`) **behind a debug-only build flag or source set**, per
    the rule that test code does not ship in `src/main`.
@@ -242,6 +246,49 @@ phone checks the spec requires on real captures.
 4. **No-regression spot check (unchanged from T-05):** one shutter tap still stores a JPEG and the
    debug line now also says `page <uuid> saved at revision 1`. A page-save failure (disk full,
    permission problem) shows `Page not saved: ...` in red instead of silently dropping the page.
+
+## T-07a — commits 12e7b66 (import), aecbcc6 (editor), c28b154 (message fix) — Status: OPEN
+
+Automatable AC are green (115 JVM tests, 67 module instrumented tests, the process-death edit/restore
+phases, detekt 0, lint 0 errors, OpenCV and 16 KB checks). The editor UI, import path and
+process-death restore were not driven on the phone. **Do not clear this from emulator results
+alone.** Xiaomi blocks `adb input`, so the steps below are manual.
+
+1. **Import real photos.** Put 5 photos in `Pictures/MOGS-test` (a mix of JPEGs, at least one
+   portrait phone photo and one >12 MP if available), then open **Pages** and tap **Import**. Select
+   all 5.
+   Expected: no storage-permission dialog; progress reads "Importing n of 5" with the current file;
+   the grid gains 5 upright thumbnails. If one file is HEIC/WebP it is listed in the summary as
+   "not supported: HEIC/WebP in this version"; a text/corrupt file is "unreadable". No full-resolution
+   decode, no crash.
+2. **Unsupported file.** Import a HEIC/WebP (or a `.txt` renamed to `.jpg` if no HEIC exists).
+   Expected: it is rejected with the exact per-file message above and the other selected photos still
+   import.
+3. **Open and drag corners.** Tap a page in the grid. Drag all four corner handles towards the page
+   corners. Expected: the top/bottom curves follow, the point under the finger follows without
+   jumping, handles stay the same screen size, and the shape chip settles to "Shape OK" (or "shape is
+   very tight" for a deliberately tight page).
+4. **Insert and delete.** Tap once on the top edge curve away from a handle: a new point appears.
+   Long-press an interior point: it disappears. Repeat deletion down to 4 points.
+   Expected: insertion adds one point; deletion works, and at 4 points another long-press does
+   nothing (no crash, no invalid contour).
+5. **Undo/redo/reset.** Drag one point, then tap **Undo**; tap **Redo**; tap **Reset**.
+   Expected: undo/redo restore the exact prior contours (one step per completed drag, not per frame);
+   reset returns the 8% inset 5-point outline.
+6. **Pair lock and copy outline.** Toggle **Pair lock: on**, drag an interior top point sideways.
+   Expected: the matching bottom point moves horizontally with it. On page 2 or later, tap
+   **Copy outline**; expected: the contour changes to the previous page's shape as one undoable step.
+7. **Zoom, pan, page arrows.** Pinch to zoom and drag with two fingers; tap **+**, **-**, **Zoom to
+   fit**. Then tap **Next** and **Prev**.
+   Expected: handles stay 48 dp on screen at every zoom; pan is clamped; zoom-to-fit resets; next/prev
+   move through pages and each page shows its own contour.
+8. **Fully close and reopen.** After editing page 2, open another app or swipe MOGS from Recents,
+   reopen it and go to **Pages** → page 2.
+   Expected: the edited contour is restored exactly, no "Loading pages..." hang, and no page is
+   duplicated.
+9. **Fold warning (optional destructive check).** Drag the middle top point below the bottom edge.
+   Expected: the chip turns red and reads "outline folds over; move a point"; the app does not crash,
+   and moving the point back recovers to a valid shape/OK.
 
 ## T-06b — commit be7834b (fix + tests), c63c5c6 (espresso toolchain) — Status: OPEN
 
