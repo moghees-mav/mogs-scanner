@@ -119,8 +119,9 @@ class PageImporter(
         if (failure != null) {
             destination?.parentFile?.deleteRecursively()
             if (failure is CancellationException) throw failure
-            // Native OpenCV failures and Room/runtime I/O failures are per-file rejections.
-            rejection = failure.message ?: ImportPlanner.UNREADABLE_MESSAGE
+            // Native OpenCV failures and Room/runtime I/O failures are per-file rejections with the
+            // same product wording as an unrecognised file (the detail is not shown to the user).
+            rejection = ImportPlanner.UNREADABLE_MESSAGE
         }
         return@withContext rejection
     }
