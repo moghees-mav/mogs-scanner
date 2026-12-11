@@ -68,6 +68,7 @@ class NormalizeEngineTest {
 
         val probe = ImreadProbe.nativeProbe(destination.absolutePath)
         val pixels = probe[0].toLong() * probe[1].toLong()
+        println("T-07a 108MP normalised to ${probe[0]}x${probe[1]} = $pixels px")
         assertTrue("normalised 108 MP file must stay under 12 MP, was $pixels", pixels <= 12_000_000L)
         assertTrue("the reduced decode must still produce a useful proxy", pixels > 500_000L)
         assertFalse(hasExifApp1(destination))

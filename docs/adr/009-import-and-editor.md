@@ -183,7 +183,17 @@ Every point is normalized relative to the EXIF-corrected original and clamped to
 - **Copy outline from previous page** replaces the current contour with the previous page's
   contour, as one undoable step.
 
-### 4.3 Validation after a gesture, not per frame
+### 4.3 Persistence bounds (an ADR 008 amendment)
+
+ADR 008 section 4.1 validated stored contour points inside `[0,1]`. T-07a allows a handle to be
+dragged to `[-0.10, 1.10]`, so the stored-contour range is widened to those bounds (with the same
+finite check and 256 KB parse cap). The default contour still uses 8% insets inside the real image,
+and the reader/writer accept at most 64 points per edge, matching the new native/editor cap. This is
+a data-format range change only, not a schema migration: the JSON version stays 1 and existing
+points remain valid. Tests cover `-0.10` as accepted, `-0.11` as rejected, 64 as accepted and 65 as
+rejected.
+
+### 4.4 Validation after a gesture, not per frame
 
 The ViewModel collects completed-gesture events, cancels the previous debounce job, waits 250 ms,
 and runs `DewarpEngine.create` on `Dispatchers.Default` with the proxy dimensions. It closes the
